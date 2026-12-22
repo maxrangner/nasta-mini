@@ -4,6 +4,9 @@
 #include "cJSON.h"
 #include "setup_portal.h"
 #include "utils.h"
+#include "event_log.h"
+#include "log_text.h"
+#include <strings.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -100,6 +103,8 @@ void NetworkManager::sendNetworkState() {
     event.network_state = network_state_;
     if (xQueueSend(system_in_queue_, &event, 0) != pdTRUE) {
         ESP_LOGW(TAG, "Failed to queue system event: %d", static_cast<int>(event.type));
+        eventlog::QueueFullPayload payload { 1 };
+        eventLogRecordPayload(eventlog::RecordType::QUEUE_FULL, payload);
     }
 }
 
@@ -172,6 +177,7 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     http_cfg_.method = HTTP_METHOD_GET;
     http_cfg_.timeout_ms = 5000;
     http_cfg_.crt_bundle_attach = esp_crt_bundle_attach;
+    http_cfg_.event_handler = httpEventHandler;
 
     network_state_.departures = {};
     setNetworkStatus(NetworkStatus::CONNECTING);
@@ -288,9 +294,17 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     prev_api_fetch_ = now;
 
     Departures latest_departures {};
-    bool fetch_ok = apiFetch() && jsonParser(api_buffer, &latest_departures);
+    bool fetch_ok = apiFetch();
+    if (fetch_ok && !jsonParser(api_buffer, &latest_departures)) {
+        failFetch(nullptr, eventlog::FetchError::BAD_JSON, 200, ESP_OK, last_body_size_);
+        fetch_ok = false;
+    }
 
     if (fetch_ok) {
+        if (api_failures_ > 0) {
+            eventlog::FetchRecoveredPayload payload { api_failures_ };
+            eventLogRecordPayload(eventlog::RecordType::FETCH_RECOVERED, payload);
+        }
         api_failures_ = 0;
         network_state_.departures = latest_departures;
         if (hasAnyDepartures(latest_departures)) {
@@ -303,6 +317,12 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         return;
     }
 
+    if (api_failures_ < 0xFF) {
+        last_fetch_fail_.failures = static_cast<uint8_t>(api_failures_ + 1);
+    }
+    last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    eventLogRecordPayload(eventlog::RecordType::FETCH_FAIL, last_fetch_fail_);
+
     if (api_failures_ < kMaxApiFailures_) {
         api_failures_++;
 
@@ -311,6 +331,17 @@ void NetworkManager::fetchDepartures(TickType_t now) {
             sendNetworkState();
         }
     }
+}
+
+void NetworkManager::recordHealth(TickType_t now) {
+    if (prev_health_ != 0 && (now - prev_health_) < pdMS_TO_TICKS(kHealthInterval_)) {
+        return;
+    }
+    prev_health_ = now;
+
+    wifi_ap_record_t ap_info {};
+    int8_t rssi = esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK ? ap_info.rssi : 0;
+    eventLogRecordHealth(rssi);
 }
 
 void NetworkManager::networkTask(void* pvParameters) {
@@ -347,51 +378,75 @@ void NetworkManager::networkTask(void* pvParameters) {
         now = xTaskGetTickCount();
         self->processReconnect(now);
         self->fetchDepartures(now);
+        self->recordHealth(now);
+        eventLogFlush();
     }
 }
 
+bool NetworkManager::failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
+                               int http_status, esp_err_t err, uint32_t body_size) {
+    if (client != nullptr) {
+        esp_http_client_close(client);
+        esp_http_client_cleanup(client);
+    }
+    last_fetch_fail_ = {};
+    last_fetch_fail_.error = static_cast<uint8_t>(error);
+    last_fetch_fail_.http_status = static_cast<uint16_t>(http_status < 0 ? 0 : http_status);
+    last_fetch_fail_.esp_err = err;
+    last_fetch_fail_.body_size = body_size;
+    ESP_LOGW(TAG, "Fetch failed: %s (HTTP %d, %s)", eventlog::fetchErrorName(last_fetch_fail_.error),
+             http_status, esp_err_to_name(err));
+    return false;
+}
+
+// Reads the SL Date header to anchor log times to UTC (once per boot).
+esp_err_t NetworkManager::httpEventHandler(esp_http_client_event_t* event) {
+    if (event->event_id == HTTP_EVENT_ON_HEADER &&
+        event->header_key != nullptr && event->header_value != nullptr &&
+        strcasecmp(event->header_key, "Date") == 0) {
+        uint32_t epoch_s = 0;
+        if (eventlog::parseHttpDate(event->header_value, &epoch_s)) {
+            eventLogSetWallClock(epoch_s);
+        }
+    }
+    return ESP_OK;
+}
+
 bool NetworkManager::apiFetch() {
+    using eventlog::FetchError;
+
     if (api_buffer == nullptr) {
-        ESP_LOGW(TAG, "Error allocating api_buffer to heap");
-        return false;
+        return failFetch(nullptr, FetchError::NO_BUFFER, 0, ESP_ERR_NO_MEM, 0);
     }
 
     ESP_LOGI(TAG, "Fetching API");
 
     esp_http_client_handle_t client = esp_http_client_init(&http_cfg_);
     if (!client) {
-        ESP_LOGW(TAG, "Client init failed");
-        return false;
+        return failFetch(nullptr, FetchError::CLIENT_INIT, 0, ESP_FAIL, 0);
     }
     esp_err_t err = esp_http_client_open(client, 0);
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "HTTP open failed: %d", err);
-        esp_http_client_cleanup(client);
-        return false;
+        // The TLS layer's last error tells DNS, TCP and TLS failures apart.
+        int tls_code = 0;
+        int tls_flags = 0;
+        esp_err_t tls_err = esp_http_client_get_and_clear_last_tls_error(client, &tls_code, &tls_flags);
+        return failFetch(client, FetchError::CONNECT, 0, tls_err != ESP_OK ? tls_err : err, 0);
     }
 
     int32_t header_length = esp_http_client_fetch_headers(client);
     if (header_length < 0) {
-        ESP_LOGW(TAG, "Failed to fetch HTTP headers: %d", header_length);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+        return failFetch(client, FetchError::HEADERS, 0, header_length, 0);
     }
 
     int status_code = esp_http_client_get_status_code(client);
     if (status_code < 200 || status_code >= 300) {
-        ESP_LOGW(TAG, "Unexpected HTTP status: %d", status_code);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+        return failFetch(client, FetchError::HTTP_STATUS, status_code, ESP_OK, 0);
     }
 
     int64_t content_length = esp_http_client_get_content_length(client);
-    if (content_length >= kMaxApiBufferSize_) {
-        ESP_LOGW(TAG, "content_length too large: %lld", content_length);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+    if (content_length >= static_cast<int64_t>(kMaxApiBufferSize_)) {
+        return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, static_cast<uint32_t>(content_length));
     }
 
     uint32_t total_read = 0;
@@ -401,10 +456,7 @@ bool NetworkManager::apiFetch() {
     while (true) {
         int32_t bytes_left = static_cast<int32_t>(kMaxApiBufferSize_ - total_read - 1);
         if (bytes_left <= 0) {
-            ESP_LOGW(TAG, "API response too large for buffer");
-            esp_http_client_close(client);
-            esp_http_client_cleanup(client);
-            return false;
+            return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, total_read);
         }
 
         if (content_length > 0) {
@@ -423,10 +475,7 @@ bool NetworkManager::apiFetch() {
             bytes_left
         );
         if (read < 0) {
-            ESP_LOGW(TAG, "Read error");
-            esp_http_client_close(client);
-            esp_http_client_cleanup(client);
-            return false;
+            return failFetch(client, FetchError::READ, status_code, read, total_read);
         }
         if (read == 0) {
             if (esp_http_client_is_complete_data_received(client)) {
@@ -434,10 +483,7 @@ bool NetworkManager::apiFetch() {
             }
 
             if ((xTaskGetTickCount() - start_tick) > max_wait_ticks) {
-                ESP_LOGW(TAG, "Read timeout");
-                esp_http_client_close(client);
-                esp_http_client_cleanup(client);
-                return false;
+                return failFetch(client, FetchError::TIMEOUT, status_code, ESP_ERR_TIMEOUT, total_read);
             }
 
             vTaskDelay(pdMS_TO_TICKS(50));
@@ -449,27 +495,19 @@ bool NetworkManager::apiFetch() {
     }
 
     if (!esp_http_client_is_complete_data_received(client)) {
-        ESP_LOGW(TAG, "HTTP body was not fully received");
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+        return failFetch(client, FetchError::INCOMPLETE, status_code, ESP_OK, total_read);
     }
 
     if (content_length > 0 && total_read != static_cast<uint32_t>(content_length)) {
-        ESP_LOGW(TAG, "Incomplete body: %lu/%lld", total_read, content_length);
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+        return failFetch(client, FetchError::INCOMPLETE, status_code, ESP_OK, total_read);
     }
 
     if (total_read == 0) {
-        ESP_LOGW(TAG, "Empty HTTP body");
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-        return false;
+        return failFetch(client, FetchError::EMPTY, status_code, ESP_OK, 0);
     }
 
     api_buffer[total_read] = '\0';
+    last_body_size_ = total_read;
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
     return true;

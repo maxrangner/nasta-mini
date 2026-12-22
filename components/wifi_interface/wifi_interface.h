@@ -29,6 +29,7 @@ private:
     wifi_config_t toApConfig();
     void sendLinkEvent(WifiLinkEvent event);
     void clearLegacyDriverConfig();
+    static void logWifiEvent(esp_event_base_t base, int32_t id, void* event_data);
     bool toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkEvent* event);
 
     QueueHandle_t network_in_queue_;

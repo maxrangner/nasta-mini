@@ -1,6 +1,7 @@
 #include "system_manager.h"
 #include "esp_log.h"
 #include "settings_storage.h"
+#include "event_log.h"
 #include <string.h>
 
 static const char *TAG = "system manager";
@@ -188,6 +189,7 @@ bool SystemManager::saveSetupConfig(const SetupConfig& setup_config) {
 
     settings_ = updated_settings;
     selected_direction_ = settings_.startup_direction;
+    eventLogRecord(eventlog::RecordType::SETTINGS_SAVED);
     return true;
 }
 
@@ -219,6 +221,8 @@ void SystemManager::setSystemState(SystemState new_state) {
 
     system_state_ = new_state;
     ESP_LOGI(TAG, "State -> %d", static_cast<int>(system_state_));
+    eventlog::DisplayStatePayload payload { static_cast<uint8_t>(system_state_), 0 };
+    eventLogRecordPayload(eventlog::RecordType::DISPLAY_STATE, payload);
 }
 
 DisplayState SystemManager::buildDisplayState() const {

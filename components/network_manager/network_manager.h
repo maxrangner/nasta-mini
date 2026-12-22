@@ -8,6 +8,7 @@
 #include "wifi_interface.h"
 #include "message_types.h"
 #include "settings.h"
+#include "log_record.h"
 
 class NetworkManager {
     static constexpr BaseType_t kTaskCore_ = 1;
@@ -29,6 +30,10 @@ class NetworkManager {
     static constexpr uint8_t kMaxApiFailures_ = 6;
     static constexpr size_t kMaxApiBufferSize_ = 256 * 1024;
     static constexpr size_t kMaxJsonNesting_ = 16;
+    static constexpr uint32_t kHealthInterval_ = 15 * 60 * 1000;
+    TickType_t prev_health_ = 0;
+    uint32_t last_body_size_ = 0;
+    eventlog::FetchFailPayload last_fetch_fail_ {};
     static constexpr size_t kMaxApiUrlLength_ = 160;
     char* api_buffer = nullptr;
     char api_url_[kMaxApiUrlLength_] = {};
@@ -45,6 +50,7 @@ class NetworkManager {
     void startNormalMode(const DeviceSettings& settings);
     void processReconnect(TickType_t now);
     void fetchDepartures(TickType_t now);
+    void recordHealth(TickType_t now);
 public:
     NetworkManager(Queues* queues);
     void init();
@@ -53,5 +59,8 @@ private:
     static void networkTask(void* pvParameters);
 
     bool apiFetch();
+    bool failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
+                   int http_status, esp_err_t err, uint32_t body_size);
+    static esp_err_t httpEventHandler(esp_http_client_event_t* event);
     bool jsonParser(const char* buffer, Departures* departures);
 };

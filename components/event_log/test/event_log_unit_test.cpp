@@ -1,0 +1,267 @@
+#include <stdlib.h>
+#include <string.h>
+#include <vector>
+
+#include "log_queue.h"
+#include "log_record.h"
+#include "log_ring.h"
+#include "log_text.h"
+#include "unity.h"
+
+using namespace eventlog;
+
+// RAM flash with NOR semantics: erase sets 0xFF, writes can only clear bits.
+class FakeFlash : public LogFlash {
+public:
+    explicit FakeFlash(uint32_t sectors, uint8_t fill = 0xFF)
+        : data(sectors * kSectorSize, fill), sectors_(sectors) {}
+
+    bool read(uint32_t offset, void* dst, size_t len) override {
+        if (offset + len > data.size()) return false;
+        memcpy(dst, &data[offset], len);
+        return true;
+    }
+    bool write(uint32_t offset, const void* src, size_t len) override {
+        if (offset + len > data.size()) return false;
+        const uint8_t* bytes = static_cast<const uint8_t*>(src);
+        for (size_t i = 0; i < len; i++) data[offset + i] &= bytes[i];
+        return true;
+    }
+    bool eraseSector(uint32_t sector) override {
+        if (sector >= sectors_) return false;
+        memset(&data[sector * kSectorSize], 0xFF, kSectorSize);
+        erases++;
+        return true;
+    }
+    uint32_t sectorCount() const override { return sectors_; }
+
+    std::vector<uint8_t> data;
+    uint32_t erases = 0;
+
+private:
+    uint32_t sectors_;
+};
+
+struct Collected {
+    std::vector<uint32_t> seqs;
+    std::vector<uint32_t> values;
+};
+
+static bool collect(const Record& record, void* context) {
+    auto* c = static_cast<Collected*>(context);
+    c->seqs.push_back(record.header.seq);
+    uint32_t value = 0;
+    memcpy(&value, record.payload, sizeof(value));
+    c->values.push_back(value);
+    return true;
+}
+
+static bool appendValue(LogRing& ring, uint32_t value) {
+    Record record {};
+    makeRecord(&record, RecordType::HEALTH, &value, sizeof(value));
+    return ring.append(&record);
+}
+
+void test_ring_formats_garbage_flash_and_reads_back(void)
+{
+    FakeFlash flash(4, 0x5A);   // old data, nothing valid
+    LogRing ring(&flash);
+
+    TEST_ASSERT_TRUE(ring.init());
+    TEST_ASSERT_TRUE(appendValue(ring, 11));
+    TEST_ASSERT_TRUE(appendValue(ring, 22));
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_EQUAL_UINT(2, c.values.size());
+    TEST_ASSERT_EQUAL_UINT32(11, c.values[0]);
+    TEST_ASSERT_EQUAL_UINT32(22, c.values[1]);
+    TEST_ASSERT_EQUAL_UINT32(1, c.seqs[0]);
+}
+
+void test_ring_wraps_and_keeps_newest_in_order(void)
+{
+    FakeFlash flash(4);
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+
+    // 20-byte records: ~204 per sector, so 2000 wraps the 4-sector ring.
+    for (uint32_t i = 1; i <= 2000; i++) {
+        TEST_ASSERT_TRUE(appendValue(ring, i));
+    }
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_TRUE(c.values.size() > 400);
+    TEST_ASSERT_TRUE(c.values.size() < 1000);
+    TEST_ASSERT_EQUAL_UINT32(2000, c.values.back());
+    for (size_t i = 1; i < c.values.size(); i++) {
+        TEST_ASSERT_EQUAL_UINT32(c.values[i - 1] + 1, c.values[i]);
+        TEST_ASSERT_EQUAL_UINT32(c.seqs[i - 1] + 1, c.seqs[i]);
+    }
+}
+
+void test_ring_survives_reboot_and_continues_sequence(void)
+{
+    FakeFlash flash(4);
+    {
+        LogRing ring(&flash);
+        TEST_ASSERT_TRUE(ring.init());
+        for (uint32_t i = 1; i <= 300; i++) {
+            appendValue(ring, i);
+        }
+    }
+
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    TEST_ASSERT_EQUAL_UINT32(301, ring.nextSeq());
+    TEST_ASSERT_TRUE(appendValue(ring, 301));
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_EQUAL_UINT(301, c.values.size());
+    TEST_ASSERT_EQUAL_UINT32(301, c.values.back());
+    TEST_ASSERT_EQUAL_UINT32(301, c.seqs.back());
+}
+
+void test_ring_skips_torn_write_after_power_cut(void)
+{
+    FakeFlash flash(4);
+    uint32_t torn_offset = 0;
+    {
+        LogRing ring(&flash);
+        TEST_ASSERT_TRUE(ring.init());
+        appendValue(ring, 1);
+        appendValue(ring, 2);
+        // Find the first free byte in sector 0 and leave half a record there.
+        for (torn_offset = 16; flash.data[torn_offset] != 0xFF; torn_offset++) {
+        }
+        flash.data[torn_offset + 3] = 0x00;
+        flash.data[torn_offset + 7] = 0x12;
+    }
+
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    TEST_ASSERT_TRUE(appendValue(ring, 3));
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_EQUAL_UINT(3, c.values.size());
+    TEST_ASSERT_EQUAL_UINT32(1, c.values[0]);
+    TEST_ASSERT_EQUAL_UINT32(2, c.values[1]);
+    TEST_ASSERT_EQUAL_UINT32(3, c.values[2]);
+}
+
+void test_ring_ignores_record_with_bad_crc(void)
+{
+    FakeFlash flash(4);
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    appendValue(ring, 1);
+    appendValue(ring, 2);
+    appendValue(ring, 3);
+
+    // Clear a bit in the second record's payload (20-byte records from offset 16).
+    flash.data[16 + 20 + 16] &= 0xFD;   // value 2 -> 0
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_EQUAL_UINT(2, c.values.size());
+    TEST_ASSERT_EQUAL_UINT32(1, c.values[0]);
+    TEST_ASSERT_EQUAL_UINT32(3, c.values[1]);
+}
+
+void test_ring_erase_all_starts_fresh(void)
+{
+    FakeFlash flash(4);
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    appendValue(ring, 1);
+    TEST_ASSERT_TRUE(ring.eraseAll());
+
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_EQUAL_UINT(0, c.values.size());
+    TEST_ASSERT_EQUAL_UINT32(1, ring.nextSeq());
+}
+
+void test_queue_folds_repeats_and_counts_drops(void)
+{
+    PendingQueue queue;
+    Record a {};
+    Record b {};
+    uint8_t reason_a = 201;
+    uint8_t reason_b = 15;
+    makeRecord(&a, RecordType::WIFI_DISCONNECT, &reason_a, 1);
+    makeRecord(&b, RecordType::WIFI_DISCONNECT, &reason_b, 1);
+
+    TEST_ASSERT_TRUE(queue.push(a));
+    TEST_ASSERT_TRUE(queue.push(a));
+    TEST_ASSERT_TRUE(queue.push(a));
+    TEST_ASSERT_TRUE(queue.push(b));
+    TEST_ASSERT_EQUAL_UINT(2, queue.size());
+
+    Record out {};
+    TEST_ASSERT_TRUE(queue.pop(&out));
+    TEST_ASSERT_EQUAL_UINT8(2, out.header.repeat);
+    TEST_ASSERT_TRUE(queue.pop(&out));
+    TEST_ASSERT_EQUAL_UINT8(0, out.header.repeat);
+
+    for (uint32_t i = 0; i < PendingQueue::kCapacity + 3; i++) {
+        Record r {};
+        makeRecord(&r, RecordType::HEALTH, &i, sizeof(i));
+        queue.push(r);
+    }
+    TEST_ASSERT_EQUAL_UINT(PendingQueue::kCapacity, queue.size());
+    TEST_ASSERT_EQUAL_UINT32(3, queue.takeDropped());
+    TEST_ASSERT_EQUAL_UINT32(0, queue.takeDropped());
+}
+
+void test_parseHttpDate_reads_sl_date_header(void)
+{
+    uint32_t epoch = 0;
+    TEST_ASSERT_TRUE(parseHttpDate("Tue, 22 Dec 2026 21:30:00 GMT", &epoch));
+    TEST_ASSERT_EQUAL_UINT32(1797975000u, epoch);
+    TEST_ASSERT_TRUE(parseHttpDate("Thu, 29 Feb 2024 00:00:00 GMT", &epoch));
+    TEST_ASSERT_EQUAL_UINT32(1709164800u, epoch);
+    TEST_ASSERT_FALSE(parseHttpDate("Tue, 22 Foo 2026 21:30:00 GMT", &epoch));
+    TEST_ASSERT_FALSE(parseHttpDate("garbage", &epoch));
+    TEST_ASSERT_FALSE(parseHttpDate(nullptr, &epoch));
+}
+
+void test_uptimeFromLogTail_uses_last_log_line(void)
+{
+    const char* text = "I (1234) wifi: start\nW (65432) net: lost\nsome text (99) x\n";
+    TEST_ASSERT_EQUAL_UINT32(65, uptimeFromLogTail(text, strlen(text)));
+    TEST_ASSERT_EQUAL_UINT32(0, uptimeFromLogTail("no timestamps here", 18));
+}
+
+void test_describeRecord_explains_disconnect_without_secrets(void)
+{
+    WifiDisconnectPayload payload {};
+    payload.reason = 201;
+    payload.rssi = -71;
+    Record record {};
+    makeRecord(&record, RecordType::WIFI_DISCONNECT, &payload, sizeof(payload));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_NOT_NULL(strstr(text, "reason 201 (no AP found)"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "-71 dBm"));
+}
+
+void test_describeRecord_handles_long_crash_backtrace(void)
+{
+    CrashPayload payload {};
+    payload.pc = 0x42001234;
+    payload.depth = 16;
+    memcpy(payload.task, "networkTas", 10);
+    for (int i = 0; i < 16; i++) payload.backtrace[i] = 0x40370000 + i;
+    Record record {};
+    makeRecord(&record, RecordType::CRASH, &payload, sizeof(payload));
+
+    char text[64];   // deliberately short: must truncate, not overflow
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_TRUE(strlen(text) < sizeof(text));
+    TEST_ASSERT_NOT_NULL(strstr(text, "networkTas"));
+}

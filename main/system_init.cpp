@@ -6,6 +6,8 @@
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
+#include "app_context.h"
+#include "event_log.h"
 
 static const char *TAG = "system init";
 
@@ -22,13 +24,17 @@ static void cjsonFree(void* ptr) {
 
 void systemInit()
 {
+    bool nvs_erased = false;
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGE(TAG, "NVS unusable (%s), erasing all saved settings", esp_err_to_name(ret));
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
+        nvs_erased = true;
     }
     ESP_ERROR_CHECK(ret);
+
+    eventLogInit(kFirmwareVersion, nvs_erased);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 

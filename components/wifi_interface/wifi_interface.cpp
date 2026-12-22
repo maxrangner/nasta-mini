@@ -2,6 +2,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "settings_storage.h"
+#include "event_log.h"
 #include <string.h>
 
 static const char *TAG = "wifi interface";
@@ -48,6 +49,15 @@ esp_err_t WifiInterface::init() {
     err = esp_event_handler_register(
         IP_EVENT,
         IP_EVENT_STA_GOT_IP,
+        &wifiEventCallback,
+        this);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = esp_event_handler_register(
+        IP_EVENT,
+        IP_EVENT_STA_LOST_IP,
         &wifiEventCallback,
         this);
     if (err != ESP_OK) {
@@ -127,8 +137,8 @@ void WifiInterface::wifiEventCallback(void* arg,
     esp_event_base_t event_base,
     int32_t event_id,
     void* event_data) {
-    (void)event_data;
     auto* self = static_cast<WifiInterface*>(arg);
+    logWifiEvent(event_base, event_id, event_data);
     WifiLinkEvent event {};
     if (self->toWifiLinkEvent(event_base, event_id, &event)) {
         self->sendLinkEvent(event);
@@ -158,6 +168,44 @@ wifi_config_t WifiInterface::toApConfig() {
     return config;
 }
 
+// Records Wi-Fi events in the persistent log. Runs in the system event task.
+void WifiInterface::logWifiEvent(esp_event_base_t base, int32_t id, void* event_data) {
+    using eventlog::RecordType;
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED && event_data != nullptr) {
+        const auto* data = static_cast<const wifi_event_sta_connected_t*>(event_data);
+        eventlog::WifiConnectPayload payload {};
+        memcpy(payload.bssid, data->bssid, sizeof(payload.bssid));
+        payload.channel = data->channel;
+        wifi_ap_record_t ap_info {};
+        if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+            payload.rssi = ap_info.rssi;
+        }
+        eventLogRecordPayload(RecordType::WIFI_CONNECT, payload);
+        ESP_LOGI(TAG, "Connected, channel %u, RSSI %d", payload.channel, payload.rssi);
+    }
+    else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && event_data != nullptr) {
+        const auto* data = static_cast<const wifi_event_sta_disconnected_t*>(event_data);
+        eventlog::WifiDisconnectPayload payload {};
+        memcpy(payload.bssid, data->bssid, sizeof(payload.bssid));
+        payload.reason = data->reason;
+        payload.rssi = data->rssi;
+        eventLogRecordPayload(RecordType::WIFI_DISCONNECT, payload);
+        ESP_LOGW(TAG, "Disconnected, reason %u, RSSI %d", data->reason, data->rssi);
+    }
+    else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        eventLogRecord(RecordType::WIFI_GOT_IP);
+    }
+    else if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        eventLogRecord(RecordType::WIFI_LOST_IP);
+    }
+    else if (base == WIFI_EVENT && (id == WIFI_EVENT_AP_STACONNECTED || id == WIFI_EVENT_AP_STADISCONNECTED)) {
+        // No MAC address: the log is copied and shared.
+        eventlog::SetupPhonePayload payload { static_cast<uint8_t>(id == WIFI_EVENT_AP_STACONNECTED ? 1 : 0) };
+        eventLogRecordPayload(RecordType::SETUP_PHONE, payload);
+    }
+}
+
 void WifiInterface::sendLinkEvent(WifiLinkEvent event) {
     NetworkCommand command {};
     command.type = NetworkCommandType::WIFI_LINK_EVENT;
@@ -168,6 +216,8 @@ void WifiInterface::sendLinkEvent(WifiLinkEvent event) {
         pdMS_TO_TICKS(kLinkEventSendTimeoutMs)
     ) != pdTRUE) {
         ESP_LOGW(TAG, "Failed to queue network command: %d", static_cast<int>(command.type));
+        eventlog::QueueFullPayload payload { 0 };
+        eventLogRecordPayload(eventlog::RecordType::QUEUE_FULL, payload);
     }
 }
 
