@@ -46,6 +46,14 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
 static constexpr uint32_t kStopRejectedCount = 3;
 bool isStopRejectedStatus(int http_status);
 
+// The Wi-Fi test on the setup page: what a failed attempt's reason means.
+enum class WifiTestOutcome : uint8_t {
+    WRONG_PASSWORD,
+    NOT_FOUND,
+    NO_ANSWER,
+};
+WifiTestOutcome wifiTestOutcome(uint8_t reason);
+
 ProblemArea areaForCode(uint8_t code);
 
 // Identifies saved Wi-Fi settings without storing them. Never 0 (0 means

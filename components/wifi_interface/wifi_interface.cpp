@@ -159,6 +159,25 @@ esp_err_t WifiInterface::setApMode() {
     return esp_wifi_set_mode(WIFI_MODE_AP);
 }
 
+esp_err_t WifiInterface::setApStaMode() {
+    ESP_LOGI(TAG, "setApStaMode");
+    return esp_wifi_set_mode(WIFI_MODE_APSTA);
+}
+
+esp_err_t WifiInterface::startScan() {
+    return esp_wifi_scan_start(nullptr, false);
+}
+
+// Copies the last scan's results and frees the driver's copy.
+uint16_t WifiInterface::scanRecords(wifi_ap_record_t* out, uint16_t max) {
+    uint16_t count = max;
+    if (esp_wifi_scan_get_ap_records(&count, out) != ESP_OK) {
+        esp_wifi_clear_ap_list();
+        return 0;
+    }
+    return count;
+}
+
 esp_err_t WifiInterface::setStaConfig(const WifiSettings& settings) {
     wifi_config_t credentials = toStaConfig(settings);
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &credentials);
@@ -358,6 +377,11 @@ bool WifiInterface::toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkE
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_AP_START) {
         *event = WifiLinkEvent::LINK_AP_ACTIVE;
+        return true;
+    }
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        *event = WifiLinkEvent::LINK_SCAN_DONE;
         return true;
     }
 

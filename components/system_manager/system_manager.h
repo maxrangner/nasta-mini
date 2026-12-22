@@ -17,6 +17,7 @@ class SystemManager {
     static constexpr BaseType_t kTaskCore_ = 0;
     static constexpr uint32_t kUpdateInterval_ = 100;
     static constexpr uint32_t kSetupTimeoutMs_ = 10 * 60 * 1000;
+    static constexpr uint32_t kLeaveSetupDelayMs_ = 2000;   // after saving, so the page can confirm
 
     TaskHandle_t task_system_manager_ = nullptr;
     QueueHandle_t system_in_queue_ = nullptr;
@@ -36,6 +37,12 @@ class SystemManager {
 
     TickType_t setup_started_tick_ = 0;
     char setup_code_[kSetupCodeLength + 1] = {};   // RAM only, never logged
+    bool leave_setup_pending_ = false;
+    TickType_t leave_setup_tick_ = 0;
+    // Brightness and rotation tried on the setup page (rolled back unless saved).
+    bool preview_active_ = false;
+    DisplayBrightness preview_brightness_ = kDefaultDisplayBrightness;
+    bool preview_rotate_180_ = false;
 
     // Long-press fill.
     bool button_down_ = false;
@@ -66,7 +73,9 @@ private:
     void retryPendingRequest();
     void checkSetupTimeout(TickType_t now);
     void updateScreen(TickType_t now);
-    void handleSetupConfig(const SetupConfig& setup_config);
+    void handleSetupConfig(const SetupConfig& setup_config, uint32_t request_id);
+    void sendSaveResult(uint32_t request_id, bool ok);
+    void checkLeaveSetup(TickType_t now);
     bool saveSetupConfig(const SetupConfig& setup_config);
     bool requestMode(NetworkCommandType command_type);
     void setScreen(const screen::Screen& new_screen);

@@ -134,6 +134,8 @@ void SystemManager::startRuntime() {
 
 void SystemManager::startNormalMode() {
     memset(setup_code_, 0, sizeof(setup_code_));
+    preview_active_ = false;
+    leave_setup_pending_ = false;
     network_state_ = {};
     network_state_.status = NetworkStatus::CONNECTING;
     mode_start_tick_ = xTaskGetTickCount();
@@ -217,6 +219,8 @@ void SystemManager::handleForceSetup() {
     // Opening setup is the answer to `!` 53; the setup page explains.
     repeated_crashes_ = false;
     local_problem_code_ = 0;
+    preview_active_ = false;
+    leave_setup_pending_ = false;
     memset(setup_code_, 0, sizeof(setup_code_));
     network_state_ = {};
     network_state_.status = NetworkStatus::SETUP;
@@ -228,23 +232,47 @@ void SystemManager::handleForceSetup() {
     updateScreen(xTaskGetTickCount());
 }
 
-void SystemManager::handleSetupConfig(const SetupConfig& setup_config) {
-    if (!isValidSetupConfig(setup_config)) {
-        ESP_LOGW(TAG, "Rejected invalid setup config");
-        return;
-    }
+void SystemManager::handleSetupConfig(const SetupConfig& setup_config, uint32_t request_id) {
+    bool saved = isValidSetupConfig(setup_config) && saveSetupConfig(setup_config);
+    sendSaveResult(request_id, saved);
 
-    if (!saveSetupConfig(setup_config)) {
+    if (!saved) {
+        ESP_LOGW(TAG, "Setup config not saved");
         local_problem_code_ = kCodeStorageFailure;
         display_->playAnimation(DisplayAnimation::NONE);
         updateScreen(xTaskGetTickCount());
         return;
     }
 
+    // Setup closes a moment later, so the page can show that it was saved.
     local_problem_code_ = 0;
+    preview_active_ = false;
     logSetupEnd(eventlog::SetupEndReason::SAVED);
-    startNormalMode();
+    leave_setup_pending_ = true;
+    leave_setup_tick_ = xTaskGetTickCount() + pdMS_TO_TICKS(kLeaveSetupDelayMs_);
     updateScreen(xTaskGetTickCount());
+}
+
+// The page waits for this before it says "saved".
+void SystemManager::sendSaveResult(uint32_t request_id, bool ok) {
+    if (request_id == 0) {
+        return;
+    }
+    NetworkCommand command {};
+    command.type = NetworkCommandType::SAVE_RESULT;
+    command.request_id = request_id;
+    command.ok = ok;
+    if (xQueueSend(network_in_queue_, &command, pdMS_TO_TICKS(kControlQueueSendTimeoutMs)) != pdTRUE) {
+        ESP_LOGW(TAG, "Failed to queue the save result");
+    }
+}
+
+void SystemManager::checkLeaveSetup(TickType_t now) {
+    if (leave_setup_pending_ && static_cast<int32_t>(now - leave_setup_tick_) >= 0) {
+        leave_setup_pending_ = false;
+        startNormalMode();
+        updateScreen(now);
+    }
 }
 
 void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
@@ -273,11 +301,24 @@ void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
             break;
 
         case SystemEventType::SETUP_CONFIG:
-            handleSetupConfig(system_event.setup_config);
+            handleSetupConfig(system_event.setup_config, system_event.request_id);
             break;
 
         case SystemEventType::SHOW_SETUP_CODE:
             handleSetupCode(system_event.setup_code);
+            break;
+
+        case SystemEventType::PREVIEW_DISPLAY:
+            // Only while setup is open; leaving setup without saving rolls back.
+            if (network_state_.status == NetworkStatus::SETUP) {
+                preview_active_ = true;
+                preview_brightness_ = system_event.preview_brightness;
+                preview_rotate_180_ = system_event.preview_rotate_180;
+            }
+            break;
+
+        case SystemEventType::SETUP_PROGRESS:
+            setup_started_tick_ = xTaskGetTickCount();
             break;
     }
 }
@@ -418,8 +459,8 @@ DisplayState SystemManager::buildDisplayState() const {
         memcpy(display_state.setup_code, setup_code_, sizeof(display_state.setup_code));
     }
     display_state.walk_time_minutes = settings_.walk_time_minutes;
-    display_state.brightness = settings_.brightness;
-    display_state.rotate_display_180 = settings_.rotate_display_180;
+    display_state.brightness = preview_active_ ? preview_brightness_ : settings_.brightness;
+    display_state.rotate_display_180 = preview_active_ ? preview_rotate_180_ : settings_.rotate_display_180;
 
     if (!hasSelectedDeparture()) {
         return display_state;
@@ -449,6 +490,7 @@ void SystemManager::systemTask(void* pvParameters) {
 
         // Time alone changes the screen (data gets old, `?` becomes `x`).
         self->retryPendingRequest();
+        self->checkLeaveSetup(xTaskGetTickCount());
         self->checkSetupTimeout(xTaskGetTickCount());
         self->updateScreen(xTaskGetTickCount());
 

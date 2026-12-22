@@ -54,6 +54,10 @@ struct SystemManagerHostTestAccess {
     static void checkSetupTimeout(SystemManager& system_manager) {
         system_manager.checkSetupTimeout(xTaskGetTickCount());
     }
+
+    static void checkLeaveSetup(SystemManager& system_manager) {
+        system_manager.checkLeaveSetup(xTaskGetTickCount());
+    }
 };
 
 static DeviceSettings makeValidSettings() {
@@ -672,4 +676,74 @@ void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void)
     sendSystemEvent(SystemEventType::FORCE_SETUP);
     TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
     TEST_ASSERT_EQUAL(NetworkCommandType::START_SETUP_MODE, command.type);
+}
+
+static SystemEvent makeSaveEvent(uint32_t request_id) {
+    SystemEvent system_event {};
+    system_event.type = SystemEventType::SETUP_CONFIG;
+    system_event.request_id = request_id;
+    strcpy(system_event.setup_config.wifi.ssid, "Home");
+    strcpy(system_event.setup_config.wifi.password, "password1");
+    system_event.setup_config.site.site_id = 9192;
+    system_event.setup_config.startup_direction = 1;
+    return system_event;
+}
+
+void test_system_manager_save_answers_the_page_then_leaves_setup(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(7));
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::SAVE_RESULT, command.type);
+    TEST_ASSERT_EQUAL_UINT32(7, command.request_id);
+    TEST_ASSERT_TRUE(command.ok);
+
+    // Setup stays open a moment so the page can show "saved".
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    advanceMs(1900);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    advanceMs(100);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+}
+
+void test_system_manager_failed_save_is_reported_to_the_page(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+    save_settings_result = false;
+
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(8));
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::SAVE_RESULT, command.type);
+    TEST_ASSERT_FALSE(command.ok);
+    advanceMs(5000);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+}
+
+void test_system_manager_display_preview_rolls_back_unless_saved(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    SystemEvent preview {};
+    preview.type = SystemEventType::PREVIEW_DISPLAY;
+    preview.preview_brightness = DisplayBrightness::LOW;
+    preview.preview_rotate_180 = true;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, preview);
+
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(DisplayBrightness::LOW, display_state.brightness);
+    TEST_ASSERT_TRUE(display_state.rotate_display_180);
+
+    // Cancel: back to the saved values.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(DisplayBrightness::HIGH, display_state.brightness);
+    TEST_ASSERT_FALSE(display_state.rotate_display_180);
 }

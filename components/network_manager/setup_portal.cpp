@@ -8,6 +8,11 @@
 #include "settings_storage.h"
 #include "portal_http.h"
 #include "setup_api.h"
+#include "setup_jobs.h"
+#include "stop_store.h"
+#include "event_log.h"
+#include "log_text.h"
+#include "esp_heap_caps.h"
 #include "lwip/inet.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/sockets.h"
@@ -15,6 +20,8 @@
 #include <net/if.h>
 #include <atomic>
 #include <errno.h>
+#include <stdarg.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
@@ -42,6 +49,10 @@ static DeviceSettings s_setup_settings = {};
 static PortalContext s_context = {};
 static char s_token[setupapi::kTokenLength + 1] = {};
 static std::atomic<TickType_t> s_last_request_tick {0};
+static uint32_t s_next_save_id = 1;
+// One request at a time (the web server has one task), so handlers share these.
+static char s_json[6144];
+static size_t s_json_length = 0;
 
 TickType_t setupPortalLastRequestTick() {
     return s_last_request_tick.load();
@@ -180,13 +191,24 @@ static esp_err_t handleSave(httpd_req_t* req) {
         return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
     }
 
+    // The page waits for SAVE_RESULT with this number (in /api/status):
+    // "saved" is only shown once it really is.
+    uint32_t save_id = s_next_save_id++;
+    setupjobs::State* jobs = setupjobs::lock();
+    jobs->save_id = save_id;
+    jobs->save = setupjobs::JobState::RUNNING;
+    setupjobs::unlock();
+
     event.type = SystemEventType::SETUP_CONFIG;
+    event.request_id = save_id;
     ok = xQueueSend(s_context.system_in_queue, &event, 0) == pdTRUE;
     memset(&event, 0, sizeof(event));
     if (!ok) {
         return sendJson(req, "503 Service Unavailable", "{\"error\":\"busy\"}");
     }
-    return sendJson(req, "200 OK", "{\"ok\":true}");
+    char reply[32];
+    snprintf(reply, sizeof(reply), "{\"id\":%lu}", static_cast<unsigned long>(save_id));
+    return sendJson(req, "200 OK", reply);
 }
 
 // Factory reset, already confirmed twice on the page. The network task
@@ -211,6 +233,281 @@ static esp_err_t handleReset(httpd_req_t* req) {
         return sendJson(req, "503 Service Unavailable", "{\"error\":\"busy\"}");
     }
     return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+
+static void jsonStart() {
+    s_json_length = 0;
+    s_json[0] = '\0';
+}
+
+static void jsonAdd(const char* format, ...) __attribute__((format(printf, 1, 2)));
+static void jsonAdd(const char* format, ...) {
+    if (s_json_length >= sizeof(s_json)) {
+        return;
+    }
+    va_list args;
+    va_start(args, format);
+    int written = vsnprintf(s_json + s_json_length, sizeof(s_json) - s_json_length, format, args);
+    va_end(args);
+    if (written > 0) {
+        s_json_length += static_cast<size_t>(written);
+        if (s_json_length >= sizeof(s_json)) {
+            s_json_length = sizeof(s_json) - 1;
+        }
+    }
+}
+
+static void jsonAddString(const char* value) {
+    char escaped[kMaxWifiSsidLength * 6 + 1];
+    if (!setupapi::jsonEscape(value, escaped, sizeof(escaped))) {
+        escaped[0] = '\0';
+    }
+    jsonAdd("\"%s\"", escaped);
+}
+
+static const char* jobName(setupjobs::JobState state) {
+    switch (state) {
+        case setupjobs::JobState::RUNNING: return "running";
+        case setupjobs::JobState::DONE:    return "done";
+        case setupjobs::JobState::FAILED:  return "failed";
+        default:                           return "idle";
+    }
+}
+
+static const char* testName(setupjobs::WifiTest test) {
+    switch (test) {
+        case setupjobs::WifiTest::RUNNING:        return "running";
+        case setupjobs::WifiTest::CONNECTED:      return "connected";
+        case setupjobs::WifiTest::WRONG_PASSWORD: return "wrong_password";
+        case setupjobs::WifiTest::NOT_FOUND:      return "not_found";
+        case setupjobs::WifiTest::NO_ANSWER:      return "no_answer";
+        default:                                  return "idle";
+    }
+}
+
+// Everything the page polls for: scan list, Wi-Fi test, stop list,
+// departure preview and the save result.
+static esp_err_t handleStatus(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+
+    static setupjobs::State state;
+    state = *setupjobs::lock();
+    setupjobs::unlock();
+
+    jsonStart();
+    jsonAdd("{\"scan\":\"%s\",\"networks\":[", jobName(state.scan));
+    for (uint8_t i = 0; i < state.network_count; i++) {
+        jsonAdd("%s{\"ssid\":", i == 0 ? "" : ",");
+        jsonAddString(state.networks[i].ssid);
+        jsonAdd(",\"rssi\":%d,\"secure\":%s}", state.networks[i].rssi, state.networks[i].secure ? "true" : "false");
+    }
+    jsonAdd("],\"test\":\"%s\",\"stops\":\"%s\",\"stops_percent\":%u,\"stops_count\":%lu,",
+            testName(state.test), jobName(state.stops), state.stops_percent,
+            static_cast<unsigned long>(state.stops_count));
+    jsonAdd("\"preview\":\"%s\",\"preview_site\":%lu,\"directions\":[", jobName(state.preview),
+            static_cast<unsigned long>(state.preview_for_site));
+    for (int i = 0; i < 2; i++) {
+        jsonAdd("%s{\"destination\":", i == 0 ? "" : ",");
+        jsonAddString(state.directions[i].destination);
+        jsonAdd(",\"display\":");
+        jsonAddString(state.directions[i].display);
+        jsonAdd("}");
+    }
+    jsonAdd("],\"save_id\":%lu,\"save\":\"%s\"}", static_cast<unsigned long>(state.save_id), jobName(state.save));
+    return sendJson(req, "200 OK", s_json);
+}
+
+static esp_err_t handleScan(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+    setupjobs::State* jobs = setupjobs::lock();
+    jobs->scan_requested = true;
+    jobs->scan = setupjobs::JobState::RUNNING;
+    setupjobs::unlock();
+    return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+// Tries Wi-Fi details without saving them. An empty password for the saved
+// network means the saved password (the page never has it).
+static esp_err_t handleTest(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+
+    static char body[kMaxFormBody];
+    WifiSettings wifi {};
+    bool ok = readBody(req, body, sizeof(body)) &&
+              setupapi::formValue(body, "ssid", wifi.ssid, sizeof(wifi.ssid)) &&
+              wifi.ssid[0] != '\0';
+    if (ok && !setupapi::formValue(body, "password", wifi.password, sizeof(wifi.password))) {
+        wifi.password[0] = '\0';
+    }
+    memset(body, 0, sizeof(body));
+    if (!ok) {
+        return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
+    }
+    if (wifi.password[0] == '\0' && strcmp(wifi.ssid, s_setup_settings.wifi.ssid) == 0) {
+        memcpy(wifi.password, s_setup_settings.wifi.password, sizeof(wifi.password));
+    }
+
+    setupjobs::State* jobs = setupjobs::lock();
+    jobs->test_wifi = wifi;
+    jobs->test_requested = true;
+    jobs->test = setupjobs::WifiTest::RUNNING;
+    setupjobs::unlock();
+    memset(&wifi, 0, sizeof(wifi));
+    return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handleStopsDownload(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+    setupjobs::State* jobs = setupjobs::lock();
+    jobs->stops_requested = true;
+    jobs->stops = setupjobs::JobState::RUNNING;
+    jobs->stops_percent = 0;
+    setupjobs::unlock();
+    return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+static esp_err_t handleStopSearch(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+
+    char query_string[160] = {};
+    char query[64] = {};
+    if (httpd_req_get_url_query_str(req, query_string, sizeof(query_string)) != ESP_OK ||
+        !setupapi::formValue(query_string, "q", query, sizeof(query))) {
+        return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
+    }
+
+    static stops::SearchResult results[12];
+    size_t count = stopstore::search(query, results, 12);
+    jsonStart();
+    jsonAdd("{\"stops\":[");
+    for (size_t i = 0; i < count; i++) {
+        jsonAdd("%s{\"id\":%lu,\"name\":", i == 0 ? "" : ",", static_cast<unsigned long>(results[i].stop.id));
+        jsonAddString(results[i].stop.name);
+        jsonAdd(",\"note\":");
+        jsonAddString(results[i].stop.note);
+        jsonAdd("}");
+    }
+    jsonAdd("]}");
+    return sendJson(req, "200 OK", s_json);
+}
+
+static esp_err_t handlePreview(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+    char body[64] = {};
+    char site[16] = {};
+    if (!readBody(req, body, sizeof(body)) || !setupapi::formValue(body, "site_id", site, sizeof(site))) {
+        return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
+    }
+    uint32_t site_id = static_cast<uint32_t>(strtoul(site, nullptr, 10));
+    setupjobs::State* jobs = setupjobs::lock();
+    jobs->preview_requested = true;
+    jobs->preview_site_id = site_id;
+    jobs->preview = setupjobs::JobState::RUNNING;
+    setupjobs::unlock();
+    return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+// Brightness and rotation shown on the box right away; rolled back unless saved.
+static esp_err_t handleDisplayPreview(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+    char body[96] = {};
+    char brightness[8] = {};
+    char rotate[10] = {};
+    if (!readBody(req, body, sizeof(body)) ||
+        !setupapi::formValue(body, "brightness", brightness, sizeof(brightness)) ||
+        !setupapi::formValue(body, "rotate_display", rotate, sizeof(rotate))) {
+        return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
+    }
+    SystemEvent event {};
+    event.type = SystemEventType::PREVIEW_DISPLAY;
+    event.preview_brightness = strcmp(brightness, "low") == 0 ? DisplayBrightness::LOW : DisplayBrightness::HIGH;
+    event.preview_rotate_180 = strcmp(rotate, "rotated") == 0;
+    if (xQueueSend(s_context.system_in_queue, &event, 0) != pdTRUE) {
+        return sendJson(req, "503 Service Unavailable", "{\"error\":\"busy\"}");
+    }
+    return sendJson(req, "200 OK", "{\"ok\":true}");
+}
+
+struct DiagnosticsText {
+    char* buffer;
+    size_t length;
+    size_t capacity;
+};
+
+static void diagnosticsAdd(DiagnosticsText* text, const char* line) {
+    size_t line_length = strlen(line);
+    if (text->length + line_length + 1 >= text->capacity) {
+        return;
+    }
+    memcpy(text->buffer + text->length, line, line_length);
+    text->length += line_length;
+    text->buffer[text->length++] = '\n';
+}
+
+static bool addRecordLine(const eventlog::Record& record, void* context) {
+    char line[160];
+    eventlog::describeRecord(record, line, sizeof(line));
+    diagnosticsAdd(static_cast<DiagnosticsText*>(context), line);
+    return true;
+}
+
+// The event log and the previous run's text log, for Copy and Download on
+// the page. Never contains passwords, codes or phone addresses.
+static esp_err_t handleDiagnostics(httpd_req_t* req) {
+    noteRequest();
+    if (!apiRequestAllowed(req, true)) {
+        return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
+    }
+
+    static constexpr size_t kCapacity = 256 * 1024;
+    DiagnosticsText text { static_cast<char*>(heap_caps_malloc(kCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
+                           0, kCapacity };
+    if (text.buffer == nullptr) {
+        return sendJson(req, "503 Service Unavailable", "{\"error\":\"memory\"}");
+    }
+
+    char line[160];
+    snprintf(line, sizeof(line), "Nasta Mini %s, boot %lu, up %lld s", kFirmwareVersion,
+             static_cast<unsigned long>(eventLogBootCount()),
+             static_cast<long long>(esp_timer_get_time() / 1000000));
+    diagnosticsAdd(&text, line);
+    diagnosticsAdd(&text, "== Events (oldest first) ==");
+    eventLogForEach(addRecordLine, &text);
+    diagnosticsAdd(&text, "== Log of the previous run ==");
+    size_t previous_length = 0;
+    const char* previous = eventLogPreviousText(&previous_length);
+    if (previous != nullptr && text.length + previous_length + 1 < text.capacity) {
+        memcpy(text.buffer + text.length, previous, previous_length);
+        text.length += previous_length;
+    }
+
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_send(req, text.buffer, text.length);
+    heap_caps_free(text.buffer);
+    return err;
 }
 
 static esp_err_t handleProbeRequest(httpd_req_t* req) {
@@ -433,6 +730,14 @@ bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, cons
         { .uri = "/api/state", .method = HTTP_GET, .handler = &handleState, .user_ctx = nullptr },
         { .uri = "/api/save", .method = HTTP_POST, .handler = &handleSave, .user_ctx = nullptr },
         { .uri = "/api/reset", .method = HTTP_POST, .handler = &handleReset, .user_ctx = nullptr },
+        { .uri = "/api/status", .method = HTTP_GET, .handler = &handleStatus, .user_ctx = nullptr },
+        { .uri = "/api/scan", .method = HTTP_POST, .handler = &handleScan, .user_ctx = nullptr },
+        { .uri = "/api/test", .method = HTTP_POST, .handler = &handleTest, .user_ctx = nullptr },
+        { .uri = "/api/stops/download", .method = HTTP_POST, .handler = &handleStopsDownload, .user_ctx = nullptr },
+        { .uri = "/api/stops", .method = HTTP_GET, .handler = &handleStopSearch, .user_ctx = nullptr },
+        { .uri = "/api/preview", .method = HTTP_POST, .handler = &handlePreview, .user_ctx = nullptr },
+        { .uri = "/api/display", .method = HTTP_POST, .handler = &handleDisplayPreview, .user_ctx = nullptr },
+        { .uri = "/api/diagnostics", .method = HTTP_GET, .handler = &handleDiagnostics, .user_ctx = nullptr },
     };
 
     bool registered = httpd_register_err_handler(*server, HTTPD_404_NOT_FOUND, &handleNotFound) == ESP_OK;

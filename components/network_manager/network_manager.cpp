@@ -11,11 +11,6 @@
 #include "connection_policy.h"
 #include "connection_machine.h"
 #include "settings_storage.h"
-#include "portal_http.h"
-#include "setup_api.h"
-#include "esp_system.h"
-#include "bootloader_random.h"
-#include "esp_random.h"
 #include <strings.h>
 #include <stdlib.h>
 #include <string.h>
@@ -204,127 +199,6 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     }
 }
 
-void NetworkManager::startSetupMode() {
-    if (mode_ == Mode::SETUP) {
-        return;
-    }
-    mode_ = Mode::SETUP;
-
-    connection_ = policy::ConnectionMachine {};
-    fetch_now_ = false;
-    api_failures_ = 0;
-    stopSetupPortal(&setup_server_);
-
-    // The download buffer isn't needed in setup; give the memory back.
-    heap_caps_free(api_buffer);
-    api_buffer = nullptr;
-
-    network_state_.departures = {};
-    setProblem(0);
-    setNetworkStatus(NetworkStatus::SETUP);
-    sendNetworkState();
-
-    if (!wifi_ready_) {
-        return;   // ensureWifi() starts setup once Wi-Fi works
-    }
-
-    esp_err_t err = wifi_interface_.stop();
-    makeSetupSecrets();
-    wifi_interface_.resetWrongCodes();
-    phone_joined_ = false;
-
-    if (err == ESP_OK) err = wifi_interface_.setApMode();
-    if (err == ESP_OK) err = wifi_interface_.setApConfig(setup_ssid_, setup_code_);
-    if (err == ESP_OK) err = wifi_interface_.start();
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Starting setup network failed: %s", esp_err_to_name(err));
-        setNetworkStatus(NetworkStatus::SETUP_ERROR);
-        sendNetworkState();
-        return;
-    }
-
-    // The code goes to the display only (RAM, never logged).
-    SystemEvent event {};
-    event.type = SystemEventType::SHOW_SETUP_CODE;
-    memcpy(event.setup_code, setup_code_, sizeof(event.setup_code));
-    if (xQueueSend(system_in_queue_, &event, pdMS_TO_TICKS(100)) != pdTRUE) {
-        ESP_LOGW(TAG, "Failed to queue the setup code");
-    }
-    memset(&event, 0, sizeof(event));
-}
-
-// A new network name, code and page token at every setup (SETUP_FINDINGS.md):
-// no phone ever rejoins by itself with an old code. The radio is off here,
-// so the ADC noise source makes esp_random() truly random.
-void NetworkManager::makeSetupSecrets() {
-    uint8_t token[setupapi::kTokenBytes];
-
-    bootloader_random_enable();
-    uint16_t suffix = static_cast<uint16_t>(portal::randomBelow(0x10000, esp_random));
-    uint32_t code = portal::randomBelow(100000000u, esp_random);
-    esp_fill_random(token, sizeof(token));
-    bootloader_random_disable();
-
-    portal::formatSetupSsid(suffix, setup_ssid_, sizeof(setup_ssid_));
-    setupapi::formatSetupCode(code, setup_code_);
-    setupapi::formatToken(token, setup_token_);
-    memset(token, 0, sizeof(token));
-    code = 0;
-    ESP_LOGI(TAG, "Setup network: %s", setup_ssid_);
-}
-
-void NetworkManager::clearSetupSecrets() {
-    memset(setup_code_, 0, sizeof(setup_code_));
-    memset(setup_token_, 0, sizeof(setup_token_));
-}
-
-// Runs every loop in setup: the lockout (counted in the Wi-Fi event handler)
-// and phones that join but never open the page.
-void NetworkManager::processSetup(TickType_t now) {
-    if (mode_ != Mode::SETUP || !wifi_ready_) {
-        return;
-    }
-
-    if (wifi_interface_.wrongCodeCount() >= kMaxWrongSetupCodes) {
-        ESP_LOGW(TAG, "Setup closed after %u wrong codes", kMaxWrongSetupCodes);
-        stopSetupPortal(&setup_server_);
-        wifi_interface_.stop();
-        clearSetupSecrets();
-        phone_joined_ = false;
-        mode_ = Mode::NONE;   // a new button press starts a new setup
-        setNetworkStatus(NetworkStatus::SETUP_LOCKED);
-        sendNetworkState();
-        return;
-    }
-
-    // The single slot can't be held by a phone that isn't doing setup.
-    if (phone_joined_ &&
-        static_cast<int32_t>(setupPortalLastRequestTick() - phone_joined_tick_) < 0 &&   // no request since joining
-        elapsedMs(now, phone_joined_tick_) >= kIdlePhoneMs_) {
-        ESP_LOGI(TAG, "Dropping a phone that never opened the page");
-        wifi_interface_.deauthPhones();
-        phone_joined_ = false;
-    }
-}
-
-// From the setup page (double confirmed there). Done here, in the network
-// task, so nothing writes the log while it's erased.
-void NetworkManager::factoryReset() {
-    ESP_LOGW(TAG, "Factory reset");
-    stopSetupPortal(&setup_server_);
-    wifi_interface_.stop();
-    clearSetupSecrets();
-
-    eraseDeviceSettings();
-    eraseAllStateValues();
-    wifi_interface_.restoreDriverConfig();
-    eventLogEraseAll();
-    eventLogRecord(eventlog::RecordType::FACTORY_RESET);
-    eventLogFlush();
-
-    esp_restart();
-}
-
 // Carries out what the connection machine asks for. A synchronous error is
 // reported back as a failed attempt; it never parks the box.
 void NetworkManager::runWifiAction(policy::WifiAction action, TickType_t now) {
@@ -401,21 +275,7 @@ void NetworkManager::publishConnection(TickType_t now) {
 
 void NetworkManager::handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now) {
     if (mode_ == Mode::SETUP) {
-        if (event == WifiLinkEvent::LINK_AP_ACTIVE) {
-            PortalContext context { system_in_queue_, network_in_queue_, setup_token_ };
-            if (!startSetupPortal(&setup_server_, context, applied_settings_)) {
-                setNetworkStatus(NetworkStatus::SETUP_ERROR);
-                sendNetworkState();
-            }
-        }
-        else if (event == WifiLinkEvent::LINK_AP_PHONE_JOINED) {
-            phone_joined_ = true;
-            phone_joined_tick_ = now;
-        }
-        else if (event == WifiLinkEvent::LINK_AP_PHONE_LEFT) {
-            phone_joined_ = false;
-        }
-        // LINK_AP_LOCKOUT: processSetup() reads the counter itself.
+        handleSetupWifiEvent(event, reason, now);
         return;
     }
 
@@ -470,6 +330,7 @@ void NetworkManager::init() {
     if (task_network_manager_ != nullptr) {
         return;
     }
+    setupjobs::init();
 
     // The task is created first; Wi-Fi init happens (and is retried) inside it.
     xTaskCreatePinnedToCore(       // Network Task
@@ -498,7 +359,7 @@ void NetworkManager::fetchDepartures(TickType_t now) {
 
     Departures latest_departures {};
     bool fetch_ok = apiFetch();
-    if (fetch_ok && !jsonParser(api_buffer, &latest_departures)) {
+    if (fetch_ok && !jsonParser(api_buffer, &latest_departures, applied_settings_.site.transport_filter)) {
         failFetch(nullptr, eventlog::FetchError::BAD_JSON, 200, ESP_OK, last_body_size_);
         fetch_ok = false;
     }
@@ -577,9 +438,15 @@ void NetworkManager::networkTask(void* pvParameters) {
     NetworkCommand command {};
 
     while(true) {
+        // In setup the DNS server needs quick turns; a running download
+        // (which works in time budgets) waits one tick, so the idle task
+        // still runs and the watchdog stays fed.
         TickType_t wait_ticks = pdMS_TO_TICKS(
             self->setup_server_ != nullptr ? self->kSetupPortalPollInterval_ : self->kUpdateInterval_
         );
+        if (self->stops_client_ != nullptr) {
+            wait_ticks = 1;
+        }
 
         if (xQueueReceive(self->network_in_queue_, &command, wait_ticks)) {
             TickType_t now = xTaskGetTickCount();
@@ -598,8 +465,14 @@ void NetworkManager::networkTask(void* pvParameters) {
 
                 case NetworkCommandType::START_NORMAL_MODE:
                     ESP_LOGI(TAG, "Command - START_NORMAL_MODE");
+                    self->cancelSetupJobs();
+                    setupjobs::reset();
                     self->clearSetupSecrets();
                     self->startNormalMode(command.settings);
+                    break;
+
+                case NetworkCommandType::SAVE_RESULT:
+                    self->handleSaveResult(command.request_id, command.ok);
                     break;
 
                 case NetworkCommandType::FACTORY_RESET:
@@ -752,7 +625,7 @@ bool NetworkManager::apiFetch() {
     return true;
 }
 
-bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out) {
+bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out, TransportMode transport_filter) {
     if (buffer == nullptr) {
         ESP_LOGW(TAG, "No API buffer to parse");
         return false;
@@ -819,8 +692,7 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out) 
         }
 
         TransportMode transport_mode = toTransportMode(transport_mode_json->valuestring);
-        if (applied_settings_.site.transport_filter != TransportMode::UNKNOWN &&
-            transport_mode != applied_settings_.site.transport_filter) {
+        if (transport_filter != TransportMode::UNKNOWN && transport_mode != transport_filter) {
             continue;
         }
 

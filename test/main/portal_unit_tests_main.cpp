@@ -13,6 +13,13 @@ void test_setup_api_form_values(void);
 void test_setup_api_parses_the_settings_form(void);
 void test_setup_api_json_escape(void);
 void test_setup_api_form_fuzz(void);
+void test_stop_list_parses_the_real_payload_in_any_chunk_size(void);
+void test_stop_list_parser_handles_escapes_and_long_names(void);
+void test_stop_list_parser_rejects_broken_json(void);
+void test_stop_list_records_round_trip(void);
+void test_stop_list_header_and_crc(void);
+void test_stop_list_match_rank(void);
+void test_stop_list_search_orders_best_first(void);
 
 void setUp(void)
 {
@@ -39,6 +46,13 @@ int main(void)
     RUN_TEST(test_setup_api_parses_the_settings_form);
     RUN_TEST(test_setup_api_json_escape);
     RUN_TEST(test_setup_api_form_fuzz);
+    RUN_TEST(test_stop_list_parses_the_real_payload_in_any_chunk_size);
+    RUN_TEST(test_stop_list_parser_handles_escapes_and_long_names);
+    RUN_TEST(test_stop_list_parser_rejects_broken_json);
+    RUN_TEST(test_stop_list_records_round_trip);
+    RUN_TEST(test_stop_list_header_and_crc);
+    RUN_TEST(test_stop_list_match_rank);
+    RUN_TEST(test_stop_list_search_orders_best_first);
 
     return UNITY_END();
 }

@@ -96,6 +96,16 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
     return kCodeSlServerError;
 }
 
+WifiTestOutcome wifiTestOutcome(uint8_t reason) {
+    if (mayMeanWrongPassword(reason)) {
+        return WifiTestOutcome::WRONG_PASSWORD;
+    }
+    if (isNotFound(reason)) {
+        return WifiTestOutcome::NOT_FOUND;
+    }
+    return WifiTestOutcome::NO_ANSWER;
+}
+
 bool isStopRejectedStatus(int http_status) {
     return http_status == 400 || http_status == 404;
 }

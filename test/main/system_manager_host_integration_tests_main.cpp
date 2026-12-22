@@ -21,6 +21,9 @@ void test_system_manager_setup_without_settings_never_times_out(void);
 void test_system_manager_shows_the_setup_code_only_in_setup(void);
 void test_system_manager_lockout_with_settings_goes_back_to_departures(void);
 void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void);
+void test_system_manager_save_answers_the_page_then_leaves_setup(void);
+void test_system_manager_failed_save_is_reported_to_the_page(void);
+void test_system_manager_display_preview_rolls_back_unless_saved(void);
 
 int main(void)
 {
@@ -47,6 +50,9 @@ int main(void)
     RUN_TEST(test_system_manager_shows_the_setup_code_only_in_setup);
     RUN_TEST(test_system_manager_lockout_with_settings_goes_back_to_departures);
     RUN_TEST(test_system_manager_lockout_without_settings_shows_bang_until_pressed);
+    RUN_TEST(test_system_manager_save_answers_the_page_then_leaves_setup);
+    RUN_TEST(test_system_manager_failed_save_is_reported_to_the_page);
+    RUN_TEST(test_system_manager_display_preview_rolls_back_unless_saved);
 
     return UNITY_END();
 }

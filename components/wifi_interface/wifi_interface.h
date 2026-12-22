@@ -29,6 +29,9 @@ public:
     LinkStatus linkStatus() const;
     esp_err_t setStaMode();
     esp_err_t setApMode();
+    esp_err_t setApStaMode();       // setup: the setup network plus a station for scan and test
+    esp_err_t startScan();          // non-blocking; LINK_SCAN_DONE when finished
+    uint16_t scanRecords(wifi_ap_record_t* out, uint16_t max);
     esp_err_t setStaConfig(const WifiSettings& settings);
     // WPA3-only setup network; password is the 8-digit setup code.
     esp_err_t setApConfig(const char* ssid, const char* password);

@@ -11,14 +11,16 @@ enum class WifiLinkEvent {
     LINK_LOST_IP,
     LINK_AP_PHONE_JOINED,   // a phone joined the setup network
     LINK_AP_PHONE_LEFT,
-    LINK_AP_LOCKOUT         // too many wrong setup codes
+    LINK_AP_LOCKOUT,        // too many wrong setup codes
+    LINK_SCAN_DONE          // a Wi-Fi scan finished (setup)
 };
 
 enum class NetworkCommandType {
     WIFI_LINK_EVENT,
     START_NORMAL_MODE,
     START_SETUP_MODE,
-    FACTORY_RESET           // from the setup page; done by the network task
+    FACTORY_RESET,          // from the setup page; done by the network task
+    SAVE_RESULT             // SystemManager saved (or failed to save) settings
 };
 
 struct NetworkCommand {
@@ -26,6 +28,8 @@ struct NetworkCommand {
     WifiLinkEvent wifi_link_event = WifiLinkEvent::LINK_DISCONNECTED;
     uint8_t wifi_reason = 0;
     DeviceSettings settings {};
+    uint32_t request_id = 0;    // SAVE_RESULT: the page's save request
+    bool ok = false;            // SAVE_RESULT
 };
 
 enum class NetworkStatus : uint8_t {
@@ -110,7 +114,9 @@ enum class SystemEventType {
     BUTTON_CANCEL,      // released between 0.5 and 3 s: nothing happens
     FORCE_SETUP,        // released after 3 s or more
     SETUP_CONFIG,
-    SHOW_SETUP_CODE     // the setup network's code, shown on the display
+    SHOW_SETUP_CODE,    // the setup network's code, shown on the display
+    PREVIEW_DISPLAY,    // setup page: try brightness and rotation (rolled back on cancel)
+    SETUP_PROGRESS      // the setup page is in use: restart the setup timeout
 };
 
 static constexpr size_t kSetupCodeLength = 8;
@@ -122,4 +128,7 @@ struct SystemEvent {
     NetworkState network_state {};
     SetupConfig setup_config {};
     char setup_code[kSetupCodeLength + 1] = {};   // RAM only, never logged
+    uint32_t request_id = 0;                        // SETUP_CONFIG: answered with SAVE_RESULT
+    DisplayBrightness preview_brightness = kDefaultDisplayBrightness;
+    bool preview_rotate_180 = false;
 };

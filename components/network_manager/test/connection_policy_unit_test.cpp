@@ -69,3 +69,13 @@ void test_settings_hash_tells_settings_apart_and_is_never_zero(void)
     TEST_ASSERT_NOT_EQUAL(a, settingsHash("Homes", "ecret"));
     TEST_ASSERT_NOT_EQUAL(0, settingsHash(nullptr, nullptr));
 }
+
+void test_wifi_test_outcome_names_the_problem(void) {
+    TEST_ASSERT_EQUAL(WifiTestOutcome::WRONG_PASSWORD, wifiTestOutcome(15));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::WRONG_PASSWORD, wifiTestOutcome(202));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::WRONG_PASSWORD, wifiTestOutcome(204));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::NOT_FOUND, wifiTestOutcome(201));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::NOT_FOUND, wifiTestOutcome(211));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::NO_ANSWER, wifiTestOutcome(200));
+    TEST_ASSERT_EQUAL(WifiTestOutcome::NO_ANSWER, wifiTestOutcome(0));
+}

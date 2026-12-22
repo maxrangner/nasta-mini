@@ -10,6 +10,8 @@
 #include "settings.h"
 #include "log_record.h"
 #include "connection_machine.h"
+#include "setup_jobs.h"
+#include "stop_list.h"
 
 class NetworkManager {
     static constexpr BaseType_t kTaskCore_ = 1;
@@ -39,6 +41,19 @@ class NetworkManager {
     bool phone_joined_ = false;
     TickType_t phone_joined_tick_ = 0;
     static constexpr uint32_t kIdlePhoneMs_ = 30 * 1000;
+
+    // Setup page jobs (network_setup.cpp), one at a time.
+    bool scan_running_ = false;
+    bool test_running_ = false;
+    bool test_ignore_disconnect_ = false;
+    TickType_t test_started_ = 0;
+    bool sta_connected_ = false;        // the station has an IP (after a good Wi-Fi test)
+    esp_http_client_handle_t stops_client_ = nullptr;
+    stops::StopListParser stops_parser_ {};
+    int64_t stops_total_ = 0;
+    int64_t stops_read_ = 0;
+    TickType_t last_progress_request_ = 0;
+    TickType_t last_progress_sent_ = 0;
 
     // Wi-Fi connection in normal mode (never gives up, see connection_machine.h).
     policy::ConnectionMachine connection_ {};
@@ -72,6 +87,19 @@ class NetworkManager {
     void clearSetupSecrets();
     void processSetup(TickType_t now);
     void factoryReset();
+    void handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
+    void cancelSetupJobs();
+    void processSetupJobs(TickType_t now);
+    void requeue(bool scan, bool stops, bool preview, uint32_t preview_site);
+    void startScan();
+    void finishScan();
+    void startWifiTest(const WifiSettings& wifi, TickType_t now);
+    void finishWifiTest(setupjobs::WifiTest result);
+    void startStopListDownload();
+    void continueStopListDownload();
+    void failStopListDownload(const char* why);
+    void runDeparturePreview(uint32_t site_id);
+    void handleSaveResult(uint32_t request_id, bool ok);
     void startNormalMode(const DeviceSettings& settings);
     void handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
     void runWifiAction(policy::WifiAction action, TickType_t now);
@@ -90,5 +118,5 @@ private:
     bool failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
                    int http_status, esp_err_t err, uint32_t body_size);
     static esp_err_t httpEventHandler(esp_http_client_event_t* event);
-    bool jsonParser(const char* buffer, Departures* departures);
+    bool jsonParser(const char* buffer, Departures* departures, TransportMode transport_filter);
 };

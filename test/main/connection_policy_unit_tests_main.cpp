@@ -7,6 +7,7 @@ void test_fetch_problem_codes(void);
 void test_problem_areas_follow_code_ranges(void);
 void test_settings_hash_tells_settings_apart_and_is_never_zero(void);
 void test_repeated_crashes_needs_three_fault_runs_within_an_hour(void);
+void test_wifi_test_outcome_names_the_problem(void);
 void test_machine_retries_immediately_then_after_5_s(void);
 void test_machine_link_up_and_lost_reconnects_at_once(void);
 void test_machine_synchronous_error_restarts_next_time(void);
@@ -39,6 +40,7 @@ int main(void)
     RUN_TEST(test_problem_areas_follow_code_ranges);
     RUN_TEST(test_settings_hash_tells_settings_apart_and_is_never_zero);
     RUN_TEST(test_repeated_crashes_needs_three_fault_runs_within_an_hour);
+    RUN_TEST(test_wifi_test_outcome_names_the_problem);
     RUN_TEST(test_machine_retries_immediately_then_after_5_s);
     RUN_TEST(test_machine_link_up_and_lost_reconnects_at_once);
     RUN_TEST(test_machine_synchronous_error_restarts_next_time);
