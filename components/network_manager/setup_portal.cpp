@@ -249,6 +249,12 @@ button:focus {
     font-size: 14px;
 }
 
+.legal-note {
+    margin-top: 16px;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
 .link {
     color: var(--accent);
     font-weight: 700;
@@ -281,6 +287,7 @@ static const char* kSetupSavedPageBody = R"html(
     </div>
     <div class="content">
       <p class="status success">You can close this page. The display should reconnect with the new settings shortly.</p>
+      <p class="footer-note legal-note">This product is based on information retrieved from <a class="link" href="https://www.trafiklab.se/">Trafiklab.se</a>.</p>
     </div>
   </div>
 </div>
@@ -297,6 +304,7 @@ static const char* kSetupErrorPageBody = R"html(
     <div class="content">
       <p class="status error">Check that Wi-Fi name, SL site id, and startup direction were filled in correctly.</p>
       <p class="footer-note"><a class="link" href="/">Return to setup</a></p>
+      <p class="footer-note legal-note">This product is based on information retrieved from <a class="link" href="https://www.trafiklab.se/">Trafiklab.se</a>.</p>
     </div>
   </div>
 </div>
@@ -863,6 +871,7 @@ static esp_err_t sendSetupPage(httpd_req_t* req) {
 
         <button class="primary" type="submit" id="save-button">Save and restart</button>
         <p class="footer-note">The device leaves setup mode after saving.</p>
+        <p class="footer-note legal-note">This product is based on information retrieved from <a class="link" href="https://www.trafiklab.se/">Trafiklab.se</a>.</p>
       </form>
     </div>
   </div>

@@ -20,9 +20,10 @@ The <i>Nästa Mini</i> built around an ESP32-S3 with an 8×8 RGB LED matrix and 
 
 | Color | Meaning |
 |---|---|
-| ![](https://img.shields.io/badge/-red-ff2200?style=flat-square) | means you're already too late.
-| ![](https://img.shields.io/badge/-orange-ff8800?style=flat-square) | means hurry up.
-| ![](https://img.shields.io/badge/-green-00cc44?style=flat-square) or ![](https://img.shields.io/badge/-white-ffffff?style=flat-square) |  means relax, take your time.
+| ![](https://img.shields.io/badge/-green-00cc44?style=flat-square) or ![](https://img.shields.io/badge/-white-ffffff?style=flat-square) |  means relax, take your time
+| ![](https://img.shields.io/badge/-orange-ff8800?style=flat-square) | means hurry up
+| ![](https://img.shields.io/badge/-red-ff2200?style=flat-square) | means you're already too late
+
 
 It only shows one direction at a time, but switching is easy: a short button press toggles between direction 1 and direction 2. Use one to glance at your own commute out, and the other to keep an eye on when someone else is due to arrive.
 
