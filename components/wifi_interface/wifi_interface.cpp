@@ -1,6 +1,7 @@
 #include "wifi_interface.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "settings_storage.h"
 #include <string.h>
 
 static const char *TAG = "wifi interface";
@@ -26,6 +27,15 @@ esp_err_t WifiInterface::init() {
         return err;
     }
 
+    clearLegacyDriverConfig();
+
+    // The app owns the credentials (settings blob in NVS). The driver keeps
+    // nothing in flash, so a failed Wi-Fi test or the setup code never persist.
+    err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     err = esp_event_handler_register(
         WIFI_EVENT,
         ESP_EVENT_ANY_ID,
@@ -46,6 +56,24 @@ esp_err_t WifiInterface::init() {
     
     ESP_LOGI(TAG, "wifi init finished");
     return ESP_OK;
+}
+
+// Firmware 1.0.0 let the driver store its config (home Wi-Fi password, AP
+// config) in its own NVS area. Wipe that once, while storage is still FLASH.
+void WifiInterface::clearLegacyDriverConfig() {
+    uint32_t cleared = 0;
+    if (loadStateValue(kStateKeyWifiDriverCleared, &cleared) && cleared == 1) {
+        return;
+    }
+
+    esp_err_t err = esp_wifi_restore();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "esp_wifi_restore failed: %s", esp_err_to_name(err));
+        return;
+    }
+
+    ESP_LOGI(TAG, "Cleared Wi-Fi driver config left by older firmware");
+    saveStateValue(kStateKeyWifiDriverCleared, 1);
 }
 
 esp_err_t WifiInterface::start() {

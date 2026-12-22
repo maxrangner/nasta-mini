@@ -42,6 +42,10 @@ struct DeviceSettings {
     bool rotate_display_180 = false;
 };
 
+// Size of the v7 blob saved by firmware 1.0.0. Changing DeviceSettings would
+// make every upgraded box reject its saved settings and enter setup.
+static constexpr unsigned kDeviceSettingsV7Size = 116;
+
 struct SetupConfig {
     WifiSettings wifi {};
     SiteSettings site {};

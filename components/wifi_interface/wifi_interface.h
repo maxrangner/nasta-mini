@@ -28,6 +28,7 @@ private:
     wifi_config_t toStaConfig(const WifiSettings& settings);
     wifi_config_t toApConfig();
     void sendLinkEvent(WifiLinkEvent event);
+    void clearLegacyDriverConfig();
     bool toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkEvent* event);
 
     QueueHandle_t network_in_queue_;

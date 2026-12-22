@@ -1,5 +1,6 @@
 #include "network_manager.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "cJSON.h"
 #include "setup_portal.h"
 #include "utils.h"
@@ -156,9 +157,10 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     }
 
     if (api_buffer == nullptr) {
-        api_buffer = (char*)malloc(kMaxApiBufferSize_);
+        // PSRAM: the buffer is large and only used by the network task.
+        api_buffer = static_cast<char*>(heap_caps_malloc(kMaxApiBufferSize_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (api_buffer == nullptr) {
-            ESP_LOGW(TAG, "kMaxApiBufferSize_ malloc failed");
+            ESP_LOGW(TAG, "API buffer allocation failed");
             setNetworkStatus(NetworkStatus::NETWORK_ERROR);
             sendNetworkState();
             return;
@@ -202,6 +204,10 @@ void NetworkManager::startSetupMode() {
     prev_api_fetch_ = 0;
     api_failures_ = 0;
     stopSetupPortal(&setup_server_);
+
+    // The download buffer isn't needed in setup; give the memory back.
+    heap_caps_free(api_buffer);
+    api_buffer = nullptr;
 
     if (!handleWifiError(wifi_interface_.stop(), "stop Wi-Fi", NetworkStatus::SETUP_ERROR)) {
         return;
@@ -481,6 +487,13 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out) 
 
     ESP_LOGI(TAG, "Parsing json");
 
+    if (!jsonNestingWithin(buffer, kMaxJsonNesting_)) {
+        ESP_LOGW(TAG, "JSON nests too deep");
+        return false;
+    }
+
+    // cJSON allocates in PSRAM (hooks set in systemInit); a NULL root also
+    // covers running out of memory, which counts as bad API data.
     cJSON* root = cJSON_Parse(buffer);
     if (root == nullptr) {
         ESP_LOGW(TAG, "Error parsing root");
@@ -497,7 +510,7 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out) 
     Departures new_departures {};
     
     int count = cJSON_GetArraySize(departures);
-    ESP_LOGW(TAG, "Departures: %d", count);
+    ESP_LOGI(TAG, "Departures: %d", count);
 
     for (int i = 0; i < count; i++) {
         cJSON* departure = cJSON_GetArrayItem(departures, i);

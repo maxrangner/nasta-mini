@@ -6,6 +6,12 @@
 static const char* TAG = "settings storage";
 static constexpr const char* kSettingsNamespace = "device";
 static constexpr const char* kSettingsKey = "settings";
+static constexpr const char* kStateNamespace = "state";
+
+// The saved v7 blob must keep this exact layout, or upgraded boxes lose
+// their settings and drop into setup. Add new values as state keys instead.
+static_assert(kDeviceSettingsVersion == 7, "settings blob version changed");
+static_assert(sizeof(DeviceSettings) == kDeviceSettingsV7Size, "settings blob layout changed");
 
 bool loadDeviceSettings(DeviceSettings* settings) {
     if (settings == nullptr) {
@@ -92,4 +98,61 @@ bool saveDeviceSettings(const DeviceSettings& settings) {
     }
 
     return true;
+}
+
+bool loadStateValue(const char* key, uint32_t* value) {
+    if (key == nullptr || value == nullptr) {
+        return false;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kStateNamespace, NVS_READONLY, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    err = nvs_get_u32(handle, key, value);
+    nvs_close(handle);
+    return err == ESP_OK;
+}
+
+bool saveStateValue(const char* key, uint32_t value) {
+    if (key == nullptr) {
+        return false;
+    }
+
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kStateNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "nvs_open state failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    err = nvs_set_u32(handle, key, value);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "save state %s failed: %s", key, esp_err_to_name(err));
+        return false;
+    }
+
+    return true;
+}
+
+bool eraseAllStateValues() {
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kStateNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    err = nvs_erase_all(handle);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err == ESP_OK;
 }

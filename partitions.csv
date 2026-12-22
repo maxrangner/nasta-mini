@@ -1,0 +1,12 @@
+# Nästa Mini flash layout (4 MB). nvs and phy_init keep the stock
+# singleapp_large offsets so saved settings survive the upgrade.
+# eventlog and stoplist use the application-defined type 0x40.
+# Name,     Type, SubType,  Offset,    Size
+nvs,        data, nvs,      0x9000,    0x6000
+phy_init,   data, phy,      0xf000,    0x1000
+otadata,    data, ota,      0x10000,   0x2000
+ota_0,      app,  ota_0,    0x20000,   0x1C0000
+ota_1,      app,  ota_1,    0x1E0000,  0x1C0000
+coredump,   data, coredump, 0x3A0000,  0x10000
+eventlog,   0x40, 0x00,     0x3B0000,  0x10000
+stoplist,   0x40, 0x01,     0x3C0000,  0x40000

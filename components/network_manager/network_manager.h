@@ -27,7 +27,8 @@ class NetworkManager {
     static constexpr uint32_t kReconnectTiming_ = 10000;
     static constexpr uint8_t kMaxRetries_ = 5;
     static constexpr uint8_t kMaxApiFailures_ = 6;
-    static constexpr size_t kMaxApiBufferSize_ = 102400;
+    static constexpr size_t kMaxApiBufferSize_ = 256 * 1024;
+    static constexpr size_t kMaxJsonNesting_ = 16;
     static constexpr size_t kMaxApiUrlLength_ = 160;
     char* api_buffer = nullptr;
     char api_url_[kMaxApiUrlLength_] = {};
