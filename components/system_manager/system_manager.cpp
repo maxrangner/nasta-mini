@@ -187,6 +187,15 @@ bool SystemManager::saveSetupConfig(const SetupConfig& setup_config) {
         return false;
     }
 
+    // New Wi-Fi details haven't connected yet. Until they do, a rejected
+    // password may show `!` (CONNECTION_LOGGING.md, "ever connected").
+    bool wifi_changed =
+        strncmp(settings_.wifi.ssid, updated_settings.wifi.ssid, sizeof(settings_.wifi.ssid)) != 0 ||
+        strncmp(settings_.wifi.password, updated_settings.wifi.password, sizeof(settings_.wifi.password)) != 0;
+    if (wifi_changed) {
+        saveStateValue(kStateKeyEverConnected, 0);
+    }
+
     settings_ = updated_settings;
     selected_direction_ = settings_.startup_direction;
     eventLogRecord(eventlog::RecordType::SETTINGS_SAVED);

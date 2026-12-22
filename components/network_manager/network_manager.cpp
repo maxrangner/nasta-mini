@@ -1,11 +1,16 @@
 #include "network_manager.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_ota_ops.h"
+#include "esp_tls_errors.h"
 #include "cJSON.h"
 #include "setup_portal.h"
 #include "utils.h"
 #include "event_log.h"
 #include "log_text.h"
+#include "connection_policy.h"
+#include "connection_machine.h"
+#include "settings_storage.h"
 #include <strings.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +25,18 @@ static bool hasAnyDepartures(const Departures& departures) {
     }
 
     return false;
+}
+
+static bool reached(TickType_t now, TickType_t at) {
+    return static_cast<int32_t>(now - at) >= 0;
+}
+
+static uint32_t elapsedMs(TickType_t now, TickType_t since) {
+    return static_cast<uint32_t>(now - since) * portTICK_PERIOD_MS;
+}
+
+static uint32_t nowMs(TickType_t now) {
+    return static_cast<uint32_t>(now) * portTICK_PERIOD_MS;
 }
 
 NetworkManager::NetworkManager(Queues* queues)
@@ -37,63 +54,18 @@ void NetworkManager::setNetworkStatus(NetworkStatus new_status) {
     ESP_LOGI(TAG, "Status -> %d", static_cast<int>(network_state_.status));
 }
 
-bool NetworkManager::handleWifiError(esp_err_t err, const char* action, NetworkStatus error_status) {
-    if (err == ESP_OK) {
-        return true;
+void NetworkManager::setProblem(uint8_t code) {
+    if (network_state_.problem_code == code) {
+        return;
     }
 
-    ESP_LOGW(TAG, "%s failed: %s", action, esp_err_to_name(err));
-    setNetworkStatus(error_status);
-    sendNetworkState();
-    return false;
-}
+    network_state_.problem_code = code;
+    network_state_.problem = policy::areaForCode(code);
+    ESP_LOGI(TAG, "Problem -> %u", code);
 
-void NetworkManager::handleWifiEvent(WifiLinkEvent event) {
-    switch (event) {
-        case WifiLinkEvent::LINK_CONNECTED_STA:
-            if (network_state_.status == NetworkStatus::SETUP ||
-                network_state_.status == NetworkStatus::SETUP_ERROR) {
-                ESP_LOGI(TAG, "Ignoring STA connect in setup mode");
-                break;
-            }
-
-            reconnection_attempts_ = 0;
-            prev_reconnect_attempt_ = 0;
-            prev_api_fetch_ = 0;
-            api_failures_ = 0;
-            setNetworkStatus(NetworkStatus::CONNECTED);
-            sendNetworkState();
-            break;
-
-        case WifiLinkEvent::LINK_AP_ACTIVE:
-            if (network_state_.status != NetworkStatus::SETUP) {
-                ESP_LOGI(TAG, "Ignoring AP start outside setup mode");
-                break;
-            }
-
-            reconnection_attempts_ = 0;
-            prev_reconnect_attempt_ = 0;
-            prev_api_fetch_ = 0;
-            api_failures_ = 0;
-            if (!startSetupPortal(&setup_server_, system_in_queue_, applied_settings_)) {
-                setNetworkStatus(NetworkStatus::SETUP_ERROR);
-                sendNetworkState();
-            }
-            break;
-
-        case WifiLinkEvent::LINK_DISCONNECTED:
-            if (network_state_.status == NetworkStatus::SETUP ||
-                network_state_.status == NetworkStatus::SETUP_ERROR) {
-                ESP_LOGI(TAG, "Ignoring disconnect in setup mode");
-                break;
-            }
-
-            prev_api_fetch_ = 0;
-            api_failures_ = 0;
-            prev_reconnect_attempt_ = xTaskGetTickCount();
-            setNetworkStatus(NetworkStatus::CONNECTING);
-            sendNetworkState();
-            break;
+    // The setup page explains the last setup-related failure.
+    if (network_state_.problem == ProblemArea::SETUP_NEEDED) {
+        saveStateValue(kStateKeySetupFailure, code);
     }
 }
 
@@ -141,24 +113,64 @@ bool NetworkManager::buildApiUrl() {
     return written > 0 && written < sizeof(api_url_);
 }
 
+// Wi-Fi init runs in the network task and is retried until it works, so a
+// failed init can never leave the box without a task to recover it.
+bool NetworkManager::ensureWifi(TickType_t now) {
+    if (wifi_ready_) {
+        return true;
+    }
+    if (!reached(now, next_wifi_init_)) {
+        return false;
+    }
+
+    esp_err_t err = wifi_interface_.init();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi init failed: %s, retrying", esp_err_to_name(err));
+        next_wifi_init_ = now + pdMS_TO_TICKS(kWifiInitRetryMs_);
+        if (mode_ == Mode::NORMAL) {
+            setProblem(policy::kCodeWifiFailed);
+            sendNetworkState();
+        }
+        return false;
+    }
+
+    wifi_ready_ = true;
+    if (mode_ == Mode::NORMAL) {
+        runWifiAction(connection_.start(nowMs(now), ever_connected_), now);
+        publishConnection(now);
+    }
+    else if (mode_ == Mode::SETUP) {
+        // Re-run setup start now that Wi-Fi works.
+        mode_ = Mode::NONE;
+        startSetupMode();
+    }
+    return true;
+}
+
 void NetworkManager::startNormalMode(const DeviceSettings& settings) {
+    mode_ = Mode::NORMAL;
     applied_settings_ = settings;
-    reconnection_attempts_ = 0;
-    prev_reconnect_attempt_ = 0;
-    prev_api_fetch_ = 0;
+
+    fetch_now_ = false;
     api_failures_ = 0;
+    stop_rejections_ = 0;
+
+    // "Ever connected" is a hash of the Wi-Fi settings. No value at all is an
+    // upgraded box that worked before, which counts as connected (no false `!`).
+    settings_hash_ = policy::settingsHash(settings.wifi.ssid, settings.wifi.password);
+    uint32_t saved_hash = 0;
+    ever_connected_ = !loadStateValue(kStateKeyEverConnected, &saved_hash) || saved_hash == settings_hash_;
 
     stopSetupPortal(&setup_server_);
 
-    if (!handleWifiError(wifi_interface_.stop(), "stop Wi-Fi", NetworkStatus::NETWORK_ERROR)) {
-        return;
-    }
+    network_state_.departures = {};
+    network_state_.has_fetched = false;
+    network_state_.last_fetch_ok_tick = 0;
+    network_state_.consecutive_ok = 0;
+    setProblem(0);
 
     if (!buildApiUrl()) {
         ESP_LOGW(TAG, "Failed to build API URL from settings");
-        setNetworkStatus(NetworkStatus::NETWORK_ERROR);
-        sendNetworkState();
-        return;
     }
 
     if (api_buffer == nullptr) {
@@ -166,9 +178,7 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
         api_buffer = static_cast<char*>(heap_caps_malloc(kMaxApiBufferSize_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (api_buffer == nullptr) {
             ESP_LOGW(TAG, "API buffer allocation failed");
-            setNetworkStatus(NetworkStatus::NETWORK_ERROR);
-            sendNetworkState();
-            return;
+            setProblem(policy::kCodeOutOfMemory);
         }
     }
 
@@ -179,35 +189,24 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     http_cfg_.crt_bundle_attach = esp_crt_bundle_attach;
     http_cfg_.event_handler = httpEventHandler;
 
-    network_state_.departures = {};
     setNetworkStatus(NetworkStatus::CONNECTING);
     sendNetworkState();
 
-    if (!handleWifiError(wifi_interface_.setStaMode(), "set STA mode", NetworkStatus::NETWORK_ERROR)) {
-        return;
+    if (wifi_ready_) {
+        TickType_t now = xTaskGetTickCount();
+        runWifiAction(connection_.start(nowMs(now), ever_connected_), now);
+        publishConnection(now);
     }
-    if (!handleWifiError(
-        wifi_interface_.setStaConfig(applied_settings_.wifi),
-        "set STA config",
-        NetworkStatus::NETWORK_ERROR
-    )) {
-        return;
-    }
-    if (!handleWifiError(wifi_interface_.start(), "start STA mode", NetworkStatus::NETWORK_ERROR)) {
-        return;
-    }
-
-    handleWifiError(wifi_interface_.connect(), "connect STA", NetworkStatus::NETWORK_ERROR);
 }
 
 void NetworkManager::startSetupMode() {
-    if (network_state_.status == NetworkStatus::SETUP) {
+    if (mode_ == Mode::SETUP) {
         return;
     }
+    mode_ = Mode::SETUP;
 
-    reconnection_attempts_ = 0;
-    prev_reconnect_attempt_ = 0;
-    prev_api_fetch_ = 0;
+    connection_ = policy::ConnectionMachine {};
+    fetch_now_ = false;
     api_failures_ = 0;
     stopSetupPortal(&setup_server_);
 
@@ -215,21 +214,156 @@ void NetworkManager::startSetupMode() {
     heap_caps_free(api_buffer);
     api_buffer = nullptr;
 
-    if (!handleWifiError(wifi_interface_.stop(), "stop Wi-Fi", NetworkStatus::SETUP_ERROR)) {
-        return;
-    }
-
     network_state_.departures = {};
+    setProblem(0);
     setNetworkStatus(NetworkStatus::SETUP);
     sendNetworkState();
 
-    if (!handleWifiError(wifi_interface_.setApMode(), "set AP mode", NetworkStatus::SETUP_ERROR)) {
+    if (!wifi_ready_) {
+        return;   // ensureWifi() starts setup once Wi-Fi works
+    }
+
+    esp_err_t err = wifi_interface_.stop();
+    if (err == ESP_OK) err = wifi_interface_.setApMode();
+    if (err == ESP_OK) err = wifi_interface_.setApConfig();
+    if (err == ESP_OK) err = wifi_interface_.start();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Starting setup network failed: %s", esp_err_to_name(err));
+        setNetworkStatus(NetworkStatus::SETUP_ERROR);
+        sendNetworkState();
+    }
+}
+
+// Carries out what the connection machine asks for. A synchronous error is
+// reported back as a failed attempt; it never parks the box.
+void NetworkManager::runWifiAction(policy::WifiAction action, TickType_t now) {
+    using policy::WifiAction;
+    esp_err_t err = ESP_OK;
+
+    switch (action) {
+        case WifiAction::NONE:
+            return;
+
+        case WifiAction::RESTART:
+            ESP_LOGI(TAG, "Wi-Fi start (failures so far: %lu)",
+                     static_cast<unsigned long>(connection_.failures()));
+            err = wifi_interface_.stop();
+            if (err == ESP_OK) err = wifi_interface_.setStaMode();
+            if (err == ESP_OK) err = wifi_interface_.setStaConfig(applied_settings_.wifi);
+            if (err == ESP_OK) err = wifi_interface_.start();
+            if (err == ESP_OK) err = wifi_interface_.connect();
+            break;
+
+        case WifiAction::CONNECT:
+            ESP_LOGI(TAG, "Wi-Fi attempt %lu", static_cast<unsigned long>(connection_.failures() + 1));
+            err = wifi_interface_.connect();
+            break;
+
+        case WifiAction::DISCONNECT:
+            err = wifi_interface_.disconnect();
+            break;
+    }
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Wi-Fi action %d failed: %s", static_cast<int>(action), esp_err_to_name(err));
+        connection_.onActionFailed(action, nowMs(now));
+    }
+}
+
+// Publishes connection changes: link up (save "ever connected", fetch now)
+// or the Wi-Fi problem while it's down.
+void NetworkManager::publishConnection(TickType_t now) {
+    if (connection_.takeLinkCameUp()) {
+        uint32_t saved_hash = 0;
+        if (!loadStateValue(kStateKeyEverConnected, &saved_hash) || saved_hash != settings_hash_) {
+            saveStateValue(kStateKeyEverConnected, settings_hash_);
+        }
+        // Wi-Fi works, so Wi-Fi and Wi-Fi settings problems are over.
+        if (network_state_.problem == ProblemArea::WIFI ||
+            network_state_.problem_code == policy::kCodePasswordRejected ||
+            network_state_.problem_code == policy::kCodeNetworkNeverFound) {
+            setProblem(0);
+        }
+        fetch_now_ = true;
+        setNetworkStatus(NetworkStatus::CONNECTED);
+        sendNetworkState();
+        connection_.takeChanged();
         return;
     }
-    if (!handleWifiError(wifi_interface_.setApConfig(), "set AP config", NetworkStatus::SETUP_ERROR)) {
+
+    if (!connection_.takeChanged()) {
         return;
     }
-    handleWifiError(wifi_interface_.start(), "start AP mode", NetworkStatus::SETUP_ERROR);
+
+    if (!connection_.linkUp()) {
+        ESP_LOGI(TAG, "Wi-Fi down: failures %lu, reason %u",
+                 static_cast<unsigned long>(connection_.failures()), connection_.lastReason());
+        // Lowest layer wins: while Wi-Fi is down, SL problems aren't shown.
+        uint8_t code = connection_.problemCode(nowMs(now));
+        if (code != 0) {
+            setProblem(code);
+        }
+        setNetworkStatus(NetworkStatus::CONNECTING);
+    }
+    sendNetworkState();
+}
+
+void NetworkManager::handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now) {
+    if (mode_ == Mode::SETUP) {
+        if (event == WifiLinkEvent::LINK_AP_ACTIVE) {
+            if (!startSetupPortal(&setup_server_, system_in_queue_, applied_settings_)) {
+                setNetworkStatus(NetworkStatus::SETUP_ERROR);
+                sendNetworkState();
+            }
+        }
+        return;
+    }
+
+    if (mode_ != Mode::NORMAL) {
+        return;
+    }
+
+    policy::LinkEvent link_event;
+    switch (event) {
+        case WifiLinkEvent::LINK_ASSOCIATED:
+            link_event = policy::LinkEvent::ASSOCIATED;
+            break;
+        case WifiLinkEvent::LINK_CONNECTED_STA:
+            link_event = policy::LinkEvent::GOT_IP;
+            break;
+        case WifiLinkEvent::LINK_DISCONNECTED:
+            link_event = policy::LinkEvent::DISCONNECTED;
+            break;
+        case WifiLinkEvent::LINK_LOST_IP:
+            link_event = policy::LinkEvent::LOST_IP;
+            break;
+        default:
+            return;
+    }
+
+    runWifiAction(connection_.onEvent(link_event, reason, nowMs(now)), now);
+    publishConnection(now);
+}
+
+// Runs every tick: deadlines, scheduled retries and a direct link check,
+// because events can be lost (full queue).
+void NetworkManager::processConnection(TickType_t now) {
+    if (mode_ != Mode::NORMAL || !wifi_ready_) {
+        return;
+    }
+
+    LinkStatus link = wifi_interface_.linkStatus();
+    bool was_up = connection_.linkUp();
+    policy::WifiAction action = connection_.tick(nowMs(now), link.associated, link.has_ip);
+    if (was_up && !connection_.linkUp()) {
+        ESP_LOGW(TAG, "Link check: associated %d, up %d, IP %d",
+                 link.associated, link.interface_up, link.has_ip);
+        eventlog::WifiDisconnectPayload payload {};
+        payload.rssi = link.rssi;
+        eventLogRecordPayload(eventlog::RecordType::WIFI_DISCONNECT, payload);
+    }
+    runWifiAction(action, now);
+    publishConnection(now);
 }
 
 void NetworkManager::init() {
@@ -237,10 +371,7 @@ void NetworkManager::init() {
         return;
     }
 
-    if (!handleWifiError(wifi_interface_.init(), "initialize Wi-Fi", NetworkStatus::NETWORK_ERROR)) {
-        return;
-    }
-
+    // The task is created first; Wi-Fi init happens (and is retried) inside it.
     xTaskCreatePinnedToCore(       // Network Task
         networkTask,               // Function to implement the task
         "networkTask",             // Name of the task
@@ -252,45 +383,17 @@ void NetworkManager::init() {
     );
 }
 
-void NetworkManager::processReconnect(TickType_t now) {
-    bool reconnect_due =
-        network_state_.status == NetworkStatus::CONNECTING &&
-        prev_reconnect_attempt_ != 0 &&
-        (now - prev_reconnect_attempt_) >= pdMS_TO_TICKS(kReconnectTiming_);
-
-    if (!reconnect_due) {
-        return;
-    }
-
-    if (reconnection_attempts_ >= kMaxRetries_) {
-        ESP_LOGW(TAG, "Too many Wi-Fi reconnect failures, switching to setup mode");
-        startSetupMode();
-        return;
-    }
-
-    reconnection_attempts_++;
-    prev_reconnect_attempt_ = now;
-
-    if (!handleWifiError(wifi_interface_.setStaMode(), "set STA mode", NetworkStatus::NETWORK_ERROR)) {
-        return;
-    }
-
-    handleWifiError(wifi_interface_.connect(), "connect STA", NetworkStatus::NETWORK_ERROR);
-}
-
 void NetworkManager::fetchDepartures(TickType_t now) {
     bool fetch_due =
-        (network_state_.status == NetworkStatus::CONNECTED ||
-         network_state_.status == NetworkStatus::NO_DEPARTURES ||
-         network_state_.status == NetworkStatus::DEPARTURES ||
-         network_state_.status == NetworkStatus::API_ERROR) &&
-        (prev_api_fetch_ == 0 ||
-        (now - prev_api_fetch_) >= pdMS_TO_TICKS(kApiTiming_));
+        mode_ == Mode::NORMAL &&
+        connection_.linkUp() &&
+        (fetch_now_ || elapsedMs(now, prev_api_fetch_) >= kApiTiming_);
 
     if (!fetch_due) {
         return;
     }
 
+    fetch_now_ = false;
     prev_api_fetch_ = now;
 
     Departures latest_departures {};
@@ -306,47 +409,74 @@ void NetworkManager::fetchDepartures(TickType_t now) {
             eventLogRecordPayload(eventlog::RecordType::FETCH_RECOVERED, payload);
         }
         api_failures_ = 0;
+        stop_rejections_ = 0;
         network_state_.departures = latest_departures;
-        if (hasAnyDepartures(latest_departures)) {
-            setNetworkStatus(NetworkStatus::DEPARTURES);
+        network_state_.has_fetched = true;
+        network_state_.last_fetch_ok_tick = now;
+        if (network_state_.consecutive_ok < 0xFF) {
+            network_state_.consecutive_ok++;
         }
-        else {
-            setNetworkStatus(NetworkStatus::NO_DEPARTURES);
+        if (network_state_.problem != ProblemArea::WIFI) {
+            setProblem(0);
         }
+
+        // The new firmware works end to end: cancel a pending rollback.
+        if (!app_marked_valid_) {
+            app_marked_valid_ = true;
+            esp_ota_mark_app_valid_cancel_rollback();
+        }
+
+        setNetworkStatus(hasAnyDepartures(latest_departures)
+            ? NetworkStatus::DEPARTURES
+            : NetworkStatus::NO_DEPARTURES);
         sendNetworkState();
         return;
     }
 
     if (api_failures_ < 0xFF) {
-        last_fetch_fail_.failures = static_cast<uint8_t>(api_failures_ + 1);
+        api_failures_++;
     }
+    network_state_.consecutive_ok = 0;
+    last_fetch_fail_.failures = api_failures_;
     last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
     eventLogRecordPayload(eventlog::RecordType::FETCH_FAIL, last_fetch_fail_);
 
-    if (api_failures_ < kMaxApiFailures_) {
-        api_failures_++;
+    auto error = static_cast<eventlog::FetchError>(last_fetch_fail_.error);
+    bool dns_failed = last_fetch_fail_.esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME;
+    uint8_t code = policy::fetchProblemCode(error, last_fetch_fail_.http_status, dns_failed);
 
-        if (api_failures_ >= kMaxApiFailures_) {
-            setNetworkStatus(NetworkStatus::API_ERROR);
-            sendNetworkState();
+    if (error == eventlog::FetchError::HTTP_STATUS &&
+        policy::isStopRejectedStatus(last_fetch_fail_.http_status)) {
+        if (stop_rejections_ < 0xFF) {
+            stop_rejections_++;
         }
     }
+    else {
+        stop_rejections_ = 0;
+    }
+    if (stop_rejections_ >= policy::kStopRejectedCount && !network_state_.has_fetched) {
+        code = policy::kCodeStopNotFound;
+    }
+
+    // Failures are published at once; the display decides from the data age.
+    setProblem(code);
+    if (api_failures_ >= kMaxApiFailures_) {
+        setNetworkStatus(NetworkStatus::API_ERROR);
+    }
+    sendNetworkState();
 }
 
 void NetworkManager::recordHealth(TickType_t now) {
-    if (prev_health_ != 0 && (now - prev_health_) < pdMS_TO_TICKS(kHealthInterval_)) {
+    if (health_recorded_ && elapsedMs(now, prev_health_) < kHealthInterval_) {
         return;
     }
+    health_recorded_ = true;
     prev_health_ = now;
-
-    wifi_ap_record_t ap_info {};
-    int8_t rssi = esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK ? ap_info.rssi : 0;
-    eventLogRecordHealth(rssi);
+    eventLogRecordHealth(wifi_interface_.linkStatus().rssi);
 }
 
 void NetworkManager::networkTask(void* pvParameters) {
     auto* self = static_cast<NetworkManager*>(pvParameters);
-    TickType_t now = 0;
     NetworkCommand command {};
 
     while(true) {
@@ -355,10 +485,12 @@ void NetworkManager::networkTask(void* pvParameters) {
         );
 
         if (xQueueReceive(self->network_in_queue_, &command, wait_ticks)) {
+            TickType_t now = xTaskGetTickCount();
             switch (command.type) {
                 case NetworkCommandType::WIFI_LINK_EVENT:
-                    ESP_LOGI(TAG, "Command - WIFI_LINK_EVENT: %d", static_cast<int>(command.wifi_link_event));
-                    self->handleWifiEvent(command.wifi_link_event);
+                    ESP_LOGI(TAG, "Command - WIFI_LINK_EVENT: %d (reason %u)",
+                             static_cast<int>(command.wifi_link_event), command.wifi_reason);
+                    self->handleWifiEvent(command.wifi_link_event, command.wifi_reason, now);
                     break;
 
                 case NetworkCommandType::START_SETUP_MODE:
@@ -375,8 +507,9 @@ void NetworkManager::networkTask(void* pvParameters) {
         }
 
         pollSetupPortal();
-        now = xTaskGetTickCount();
-        self->processReconnect(now);
+        TickType_t now = xTaskGetTickCount();
+        self->ensureWifi(now);
+        self->processConnection(now);
         self->fetchDepartures(now);
         self->recordHealth(now);
         eventLogFlush();

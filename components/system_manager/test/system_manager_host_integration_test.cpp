@@ -224,6 +224,14 @@ bool loadDeviceSettings(DeviceSettings* settings) {
     return true;
 }
 
+bool loadStateValue(const char*, uint32_t*) {
+    return false;
+}
+
+bool saveStateValue(const char*, uint32_t) {
+    return true;
+}
+
 bool saveDeviceSettings(const DeviceSettings& settings) {
     (void)settings;
     return true;

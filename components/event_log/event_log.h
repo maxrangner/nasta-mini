@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "log_record.h"
 #include "log_ring.h"
+#include "boot_history.h"
 
 // Persistent event log for field diagnostics. A library, not a task:
 // - eventLogRecord() can be called from any task (queued in RAM),
@@ -41,8 +42,4 @@ void eventLogForEach(eventlog::LogRing::Visitor visitor, void* context);
 const char* eventLogPreviousText(size_t* len);
 
 // Boot records, newest first, for the "repeated crashes" rule.
-struct BootSummary {
-    uint8_t reset_reason;
-    uint32_t prev_uptime_s;   // uptime of the boot before this one
-};
 size_t eventLogRecentBoots(BootSummary* out, size_t max);

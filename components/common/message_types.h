@@ -3,9 +3,11 @@
 #include "settings.h"
 
 enum class WifiLinkEvent {
-    LINK_DISCONNECTED,
-    LINK_CONNECTED_STA,
-    LINK_AP_ACTIVE
+    LINK_DISCONNECTED,      // carries the disconnect reason
+    LINK_CONNECTED_STA,     // got an IP address
+    LINK_AP_ACTIVE,
+    LINK_ASSOCIATED,        // joined the router, no IP yet
+    LINK_LOST_IP
 };
 
 enum class NetworkCommandType {
@@ -17,6 +19,7 @@ enum class NetworkCommandType {
 struct NetworkCommand {
     NetworkCommandType type = NetworkCommandType::WIFI_LINK_EVENT;
     WifiLinkEvent wifi_link_event = WifiLinkEvent::LINK_DISCONNECTED;
+    uint8_t wifi_reason = 0;
     DeviceSettings settings {};
 };
 
@@ -61,9 +64,23 @@ struct Departures {
     DirectionDepartures directions[kMaxDepartureDirections];
 };
 
+// Which layer has a problem; the display shows the lowest one.
+enum class ProblemArea : uint8_t {
+    NONE,
+    WIFI,           // `?`/`x` + WI FI
+    DATA,           // internet or SL: `?`/`x` + SL
+    SETUP_NEEDED,   // `!`: settings or repeated faults, the setup page explains
+    DEVICE          // `x` + code: internal failure
+};
+
 struct NetworkState {
     NetworkStatus status = NetworkStatus::CONNECTING;
     Departures departures {};
+    ProblemArea problem = ProblemArea::NONE;
+    uint8_t problem_code = 0;           // ERROR_DISPLAY.md codes, 0 = none
+    bool has_fetched = false;           // a fetch has worked since boot
+    uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() of the last good fetch
+    uint8_t consecutive_ok = 0;         // good fetches in a row (saturates)
 };
 
 enum class SystemEventType {

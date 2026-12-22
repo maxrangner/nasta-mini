@@ -1,0 +1,71 @@
+#include "connection_policy.h"
+#include "unity.h"
+
+using namespace policy;
+
+void test_retry_schedule_is_immediate_then_5_10_30_then_60_forever(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0, retryDelayMs(1));
+    TEST_ASSERT_EQUAL_UINT32(5000, retryDelayMs(2));
+    TEST_ASSERT_EQUAL_UINT32(10000, retryDelayMs(3));
+    TEST_ASSERT_EQUAL_UINT32(30000, retryDelayMs(4));
+    TEST_ASSERT_EQUAL_UINT32(60000, retryDelayMs(5));
+    TEST_ASSERT_EQUAL_UINT32(60000, retryDelayMs(500));
+    TEST_ASSERT_EQUAL_UINT32(60000, retryDelayMs(0xFFFFFFFFu));
+}
+
+void test_wrong_password_on_never_connected_settings_needs_attempts_before_setup_needed(void)
+{
+    // One rejected attempt is just a Wi-Fi problem, never `!`.
+    TEST_ASSERT_EQUAL_UINT8(kCodeWifiFailed, wifiProblemCode(15, false, 1, 1000));
+    TEST_ASSERT_EQUAL_UINT8(kCodeWifiFailed, wifiProblemCode(204, false, 2, 20000));
+    // After 3 attempts, or a minute, it is a settings problem.
+    TEST_ASSERT_EQUAL_UINT8(kCodePasswordRejected, wifiProblemCode(204, false, 3, 20000));
+    TEST_ASSERT_EQUAL_UINT8(kCodePasswordRejected, wifiProblemCode(15, false, 2, 60000));
+    TEST_ASSERT_EQUAL_UINT8(kCodeNetworkNeverFound, wifiProblemCode(201, false, 5, 1000));
+}
+
+void test_settings_that_connected_before_never_show_setup_needed(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(kCodeWifiFailed, wifiProblemCode(204, true, 50, 3600000));
+    TEST_ASSERT_EQUAL_UINT8(kCodeRouterNotFound, wifiProblemCode(201, true, 50, 3600000));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSignalLost, wifiProblemCode(200, true, 1, 0));
+}
+
+void test_fetch_problem_codes(void)
+{
+    using eventlog::FetchError;
+    TEST_ASSERT_EQUAL_UINT8(kCodeDnsFailed, fetchProblemCode(FetchError::CONNECT, 0, true));
+    TEST_ASSERT_EQUAL_UINT8(kCodeCantConnect, fetchProblemCode(FetchError::CONNECT, 0, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeTimeout, fetchProblemCode(FetchError::TIMEOUT, 200, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooManyRequests, fetchProblemCode(FetchError::HTTP_STATUS, 429, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlServerError, fetchProblemCode(FetchError::HTTP_STATUS, 503, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_JSON, 200, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooLarge, fetchProblemCode(FetchError::TOO_LARGE, 200, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeOutOfMemory, fetchProblemCode(FetchError::NO_BUFFER, 0, false));
+    TEST_ASSERT_TRUE(isStopRejectedStatus(404));
+    TEST_ASSERT_TRUE(isStopRejectedStatus(400));
+    TEST_ASSERT_FALSE(isStopRejectedStatus(429));
+}
+
+void test_problem_areas_follow_code_ranges(void)
+{
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::NONE, (int)areaForCode(0));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::WIFI, (int)areaForCode(kCodeRouterNotFound));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::DATA, (int)areaForCode(kCodeDnsFailed));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::DATA, (int)areaForCode(kCodeSlBadData));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::SETUP_NEEDED, (int)areaForCode(kCodePasswordRejected));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::SETUP_NEEDED, (int)areaForCode(kCodeStopNotFound));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::SETUP_NEEDED, (int)areaForCode(kCodeRepeatedRestarts));
+    TEST_ASSERT_EQUAL_INT((int)ProblemArea::DEVICE, (int)areaForCode(kCodeOutOfMemory));
+}
+
+void test_settings_hash_tells_settings_apart_and_is_never_zero(void)
+{
+    uint32_t a = settingsHash("Home", "secret");
+    TEST_ASSERT_NOT_EQUAL(0, a);
+    TEST_ASSERT_EQUAL_UINT32(a, settingsHash("Home", "secret"));
+    TEST_ASSERT_NOT_EQUAL(a, settingsHash("Home", "secret2"));
+    TEST_ASSERT_NOT_EQUAL(a, settingsHash("Homes", "ecret"));
+    TEST_ASSERT_NOT_EQUAL(0, settingsHash(nullptr, nullptr));
+}

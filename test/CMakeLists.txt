@@ -87,3 +87,18 @@ add_host_test(nasta_mini_event_log_unit_tests
     INCLUDE_DIRS
         ../components/event_log
 )
+
+add_host_test(nasta_mini_connection_policy_unit_tests
+    SOURCES
+        main/connection_policy_unit_tests_main.cpp
+        ../components/network_manager/test/connection_policy_unit_test.cpp
+        ../components/network_manager/connection_policy.cpp
+        ../components/network_manager/test/connection_machine_unit_test.cpp
+        ../components/network_manager/connection_machine.cpp
+        ../components/event_log/test/boot_history_unit_test.cpp
+        ../components/event_log/boot_history.cpp
+    INCLUDE_DIRS
+        ../components/network_manager
+        ../components/event_log
+        ../components/common
+)

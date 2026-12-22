@@ -13,28 +13,43 @@ WifiInterface::WifiInterface(QueueHandle_t queue)
     : network_in_queue_(queue) {
 }
 
+// Safe to call again after a failure: every step that already worked is skipped.
 esp_err_t WifiInterface::init() {
-    if (esp_netif_create_default_wifi_sta() == nullptr) {
-        return ESP_FAIL;
+    if (sta_netif_ == nullptr) {
+        sta_netif_ = esp_netif_create_default_wifi_sta();
+        if (sta_netif_ == nullptr) {
+            return ESP_FAIL;
+        }
     }
 
-    if (esp_netif_create_default_wifi_ap() == nullptr) {
-        return ESP_FAIL;
+    if (ap_netif_ == nullptr) {
+        ap_netif_ = esp_netif_create_default_wifi_ap();
+        if (ap_netif_ == nullptr) {
+            return ESP_FAIL;
+        }
     }
 
-    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-    esp_err_t err = esp_wifi_init(&cfg);
-    if (err != ESP_OK) {
-        return err;
+    esp_err_t err = ESP_OK;
+    if (!wifi_initialized_) {
+        wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+        err = esp_wifi_init(&cfg);
+        if (err != ESP_OK) {
+            return err;
+        }
+        wifi_initialized_ = true;
+
+        clearLegacyDriverConfig();
+
+        // The app owns the credentials (settings blob in NVS). The driver keeps
+        // nothing in flash, so a failed Wi-Fi test or the setup code never persist.
+        err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+        if (err != ESP_OK) {
+            return err;
+        }
     }
 
-    clearLegacyDriverConfig();
-
-    // The app owns the credentials (settings blob in NVS). The driver keeps
-    // nothing in flash, so a failed Wi-Fi test or the setup code never persist.
-    err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
-    if (err != ESP_OK) {
-        return err;
+    if (handlers_registered_) {
+        return ESP_OK;
     }
 
     err = esp_event_handler_register(
@@ -64,6 +79,7 @@ esp_err_t WifiInterface::init() {
         return err;
     }
     
+    handlers_registered_ = true;
     ESP_LOGI(TAG, "wifi init finished");
     return ESP_OK;
 }
@@ -108,6 +124,31 @@ esp_err_t WifiInterface::connect() {
     return esp_wifi_connect();
 }
 
+esp_err_t WifiInterface::disconnect() {
+    ESP_LOGI(TAG, "disconnect");
+    return esp_wifi_disconnect();
+}
+
+LinkStatus WifiInterface::linkStatus() const {
+    LinkStatus status {};
+    wifi_ap_record_t ap_info {};
+    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+        status.associated = true;
+        status.rssi = ap_info.rssi;
+    }
+
+    if (sta_netif_ != nullptr) {
+        status.interface_up = esp_netif_is_netif_up(sta_netif_);
+        esp_netif_ip_info_t ip_info {};
+        // A down interface can return a cached address (esp_netif.h), so the
+        // address only counts while the interface is up.
+        status.has_ip = status.interface_up &&
+                        esp_netif_get_ip_info(sta_netif_, &ip_info) == ESP_OK &&
+                        ip_info.ip.addr != 0;
+    }
+    return status;
+}
+
 esp_err_t WifiInterface::setStaMode() {
     ESP_LOGI(TAG, "setStaMode");
     return esp_wifi_set_mode(WIFI_MODE_STA);
@@ -141,7 +182,11 @@ void WifiInterface::wifiEventCallback(void* arg,
     logWifiEvent(event_base, event_id, event_data);
     WifiLinkEvent event {};
     if (self->toWifiLinkEvent(event_base, event_id, &event)) {
-        self->sendLinkEvent(event);
+        uint8_t reason = 0;
+        if (event == WifiLinkEvent::LINK_DISCONNECTED && event_data != nullptr) {
+            reason = static_cast<const wifi_event_sta_disconnected_t*>(event_data)->reason;
+        }
+        self->sendLinkEvent(event, reason);
     }
 }
 
@@ -152,6 +197,10 @@ wifi_config_t WifiInterface::toStaConfig(const WifiSettings& settings) {
 
     memcpy(credentials.sta.ssid, settings.ssid, ssid_length);
     memcpy(credentials.sta.password, settings.password, password_length);
+    // Scan every channel and join the strongest access point with this name
+    // (mesh systems have several), instead of the first one found.
+    credentials.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    credentials.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
     return credentials;
 }
 
@@ -206,10 +255,11 @@ void WifiInterface::logWifiEvent(esp_event_base_t base, int32_t id, void* event_
     }
 }
 
-void WifiInterface::sendLinkEvent(WifiLinkEvent event) {
+void WifiInterface::sendLinkEvent(WifiLinkEvent event, uint8_t reason) {
     NetworkCommand command {};
     command.type = NetworkCommandType::WIFI_LINK_EVENT;
     command.wifi_link_event = event;
+    command.wifi_reason = reason;
     if (xQueueSend(
         network_in_queue_,
         &command,
@@ -224,6 +274,16 @@ void WifiInterface::sendLinkEvent(WifiLinkEvent event) {
 bool WifiInterface::toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkEvent* event) {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         *event = WifiLinkEvent::LINK_CONNECTED_STA;
+        return true;
+    }
+
+    if (base == IP_EVENT && id == IP_EVENT_STA_LOST_IP) {
+        *event = WifiLinkEvent::LINK_LOST_IP;
+        return true;
+    }
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        *event = WifiLinkEvent::LINK_ASSOCIATED;
         return true;
     }
 
