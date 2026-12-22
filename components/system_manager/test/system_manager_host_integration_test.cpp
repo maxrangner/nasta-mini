@@ -50,6 +50,10 @@ struct SystemManagerHostTestAccess {
     static void retryPendingRequest(SystemManager& system_manager) {
         system_manager.retryPendingRequest();
     }
+
+    static void checkSetupTimeout(SystemManager& system_manager) {
+        system_manager.checkSetupTimeout(xTaskGetTickCount());
+    }
 };
 
 static DeviceSettings makeValidSettings() {
@@ -580,4 +584,34 @@ void test_system_manager_flips_arrow_mapping_when_setting_is_on(void)
         static_cast<int>(DisplayAnimation::DIRECTION_LEFT),
         static_cast<int>(last_animation)
     );
+}
+
+void test_system_manager_setup_times_out_after_10_min_only_with_settings(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+
+    advanceMs(10 * 60 * 1000 - 100);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+
+    advanceMs(100);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+}
+
+void test_system_manager_setup_without_settings_never_times_out(void)
+{
+    loaded_settings_stub = makeSetupModeSettings();
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    advanceMs(24 * 60 * 60 * 1000);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
 }

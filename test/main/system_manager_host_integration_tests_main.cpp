@@ -16,6 +16,8 @@ void test_system_manager_enters_no_departures_state_when_network_is_ready_with_e
 void test_system_manager_enters_departures_state_when_network_has_departures(void);
 void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(void);
 void test_system_manager_flips_arrow_mapping_when_setting_is_on(void);
+void test_system_manager_setup_times_out_after_10_min_only_with_settings(void);
+void test_system_manager_setup_without_settings_never_times_out(void);
 
 int main(void)
 {
@@ -37,6 +39,8 @@ int main(void)
     RUN_TEST(test_system_manager_enters_departures_state_when_network_has_departures);
     RUN_TEST(test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off);
     RUN_TEST(test_system_manager_flips_arrow_mapping_when_setting_is_on);
+    RUN_TEST(test_system_manager_setup_times_out_after_10_min_only_with_settings);
+    RUN_TEST(test_system_manager_setup_without_settings_never_times_out);
 
     return UNITY_END();
 }

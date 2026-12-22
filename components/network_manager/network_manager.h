@@ -32,6 +32,7 @@ class NetworkManager {
     Mode mode_ = Mode::NONE;
     bool wifi_ready_ = false;
     TickType_t next_wifi_init_ = 0;
+    char setup_ssid_[33] = {};          // new at every setup
 
     // Wi-Fi connection in normal mode (never gives up, see connection_machine.h).
     policy::ConnectionMachine connection_ {};

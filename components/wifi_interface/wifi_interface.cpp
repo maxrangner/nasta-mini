@@ -3,10 +3,10 @@
 #include "esp_netif.h"
 #include "settings_storage.h"
 #include "event_log.h"
+#include "lwip/ip4_addr.h"
 #include <string.h>
 
 static const char *TAG = "wifi interface";
-static constexpr const char* kSetupApSsid = "nasta-mini-setup";
 static constexpr uint32_t kLinkEventSendTimeoutMs = 10;
 
 WifiInterface::WifiInterface(QueueHandle_t queue) 
@@ -169,9 +169,40 @@ esp_err_t WifiInterface::setStaConfig(const WifiSettings& settings) {
     return esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 }
 
-esp_err_t WifiInterface::setApConfig() {
-    wifi_config_t ap_config = toApConfig();
+esp_err_t WifiInterface::setApConfig(const char* ssid) {
+    esp_err_t err = setApAddress();
+    if (err != ESP_OK) {
+        return err;
+    }
+    wifi_config_t ap_config = toApConfig(ssid);
     return esp_wifi_set_config(WIFI_IF_AP, &ap_config);
+}
+
+// The setup network uses 4.3.2.1 (see portal_http.h for why). The DHCP
+// server hands out addresses in that subnet and names the box as DNS.
+esp_err_t WifiInterface::setApAddress() {
+    if (ap_netif_ == nullptr) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_netif_ip_info_t ip_info {};
+    IP4_ADDR(&ip_info.ip, 4, 3, 2, 1);
+    IP4_ADDR(&ip_info.gw, 4, 3, 2, 1);
+    IP4_ADDR(&ip_info.netmask, 255, 255, 255, 0);
+
+    esp_err_t err = esp_netif_dhcps_stop(ap_netif_);
+    if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
+        return err;
+    }
+    err = esp_netif_set_ip_info(ap_netif_, &ip_info);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = esp_netif_dhcps_start(ap_netif_);
+    if (err == ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+        err = ESP_OK;
+    }
+    return err;
 }
 
 void WifiInterface::wifiEventCallback(void* arg, 
@@ -204,13 +235,14 @@ wifi_config_t WifiInterface::toStaConfig(const WifiSettings& settings) {
     return credentials;
 }
 
-wifi_config_t WifiInterface::toApConfig() {
+wifi_config_t WifiInterface::toApConfig(const char* ssid) {
     wifi_config_t config = {};
-    size_t ssid_length = strlen(kSetupApSsid);
+    size_t ssid_length = strnlen(ssid, sizeof(config.ap.ssid));
 
-    memcpy(config.ap.ssid, kSetupApSsid, ssid_length);
+    memcpy(config.ap.ssid, ssid, ssid_length);
     config.ap.ssid_len = ssid_length;
-    config.ap.max_connection = 4;
+    // One phone at a time: setup is done by one person.
+    config.ap.max_connection = 1;
     config.ap.authmode = WIFI_AUTH_OPEN;
     config.ap.channel = 1;
 

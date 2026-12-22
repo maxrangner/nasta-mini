@@ -29,7 +29,7 @@ public:
     esp_err_t setStaMode();
     esp_err_t setApMode();
     esp_err_t setStaConfig(const WifiSettings& settings);
-    esp_err_t setApConfig();
+    esp_err_t setApConfig(const char* ssid);
 
 private:
     static void wifiEventCallback(void* arg, 
@@ -37,7 +37,8 @@ private:
         int32_t event_id,
         void* event_data);
     wifi_config_t toStaConfig(const WifiSettings& settings);
-    wifi_config_t toApConfig();
+    wifi_config_t toApConfig(const char* ssid);
+    esp_err_t setApAddress();
     void clearLegacyDriverConfig();
     static void logWifiEvent(esp_event_base_t base, int32_t id, void* event_data);
     void sendLinkEvent(WifiLinkEvent event, uint8_t reason);

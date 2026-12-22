@@ -11,6 +11,9 @@
 #include "connection_policy.h"
 #include "connection_machine.h"
 #include "settings_storage.h"
+#include "portal_http.h"
+#include "bootloader_random.h"
+#include "esp_random.h"
 #include <strings.h>
 #include <stdlib.h>
 #include <string.h>
@@ -224,8 +227,17 @@ void NetworkManager::startSetupMode() {
     }
 
     esp_err_t err = wifi_interface_.stop();
+
+    // A new network name at every setup, so no phone rejoins by itself. The
+    // radio is off here, so the ADC noise source makes esp_random() random.
+    bootloader_random_enable();
+    uint16_t suffix = static_cast<uint16_t>(portal::randomBelow(0x10000, esp_random));
+    bootloader_random_disable();
+    portal::formatSetupSsid(suffix, setup_ssid_, sizeof(setup_ssid_));
+    ESP_LOGI(TAG, "Setup network: %s", setup_ssid_);
+
     if (err == ESP_OK) err = wifi_interface_.setApMode();
-    if (err == ESP_OK) err = wifi_interface_.setApConfig();
+    if (err == ESP_OK) err = wifi_interface_.setApConfig(setup_ssid_);
     if (err == ESP_OK) err = wifi_interface_.start();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Starting setup network failed: %s", esp_err_to_name(err));

@@ -16,6 +16,7 @@ class SystemManager {
     static constexpr uint16_t kButtonLongPressMs_ = 3000;
     static constexpr BaseType_t kTaskCore_ = 0;
     static constexpr uint32_t kUpdateInterval_ = 100;
+    static constexpr uint32_t kSetupTimeoutMs_ = 10 * 60 * 1000;
 
     TaskHandle_t task_system_manager_ = nullptr;
     QueueHandle_t system_in_queue_ = nullptr;
@@ -32,6 +33,8 @@ class SystemManager {
     TickType_t mode_start_tick_ = 0;    // problem age before the first fetch counts from here
     bool repeated_crashes_ = false;     // `!` 53
     uint8_t local_problem_code_ = 0;    // 52 when saving settings failed
+
+    TickType_t setup_started_tick_ = 0;
 
     // Long-press fill.
     bool button_down_ = false;
@@ -58,6 +61,7 @@ private:
     void startNormalMode();
     void sendModeRequest(NetworkCommandType command_type);
     void retryPendingRequest();
+    void checkSetupTimeout(TickType_t now);
     void updateScreen(TickType_t now);
     void handleSetupConfig(const SetupConfig& setup_config);
     bool saveSetupConfig(const SetupConfig& setup_config);

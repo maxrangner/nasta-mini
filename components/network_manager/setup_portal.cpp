@@ -4,9 +4,13 @@
 #include "esp_log.h"
 #include "message_types.h"
 #include "utils.h"
+#include "portal_http.h"
+#include "esp_timer.h"
 #include "lwip/inet.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/sockets.h"
+#include "lwip/netdb.h"
+#include <net/if.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -15,10 +19,15 @@
 #include <unistd.h>
 
 static const char* TAG = "setup portal";
-static constexpr const char* kSetupPortalUrl = "http://setup.nasta-mini/";
 static constexpr const char* kApNetifKey = "WIFI_AP_DEF";
 static constexpr uint16_t kDnsPort = 53;
-static constexpr size_t kMaxDnsPacketSize = 512;
+static constexpr size_t kMaxDnsPacketSize = portal::kMaxDnsPacketSize;
+static constexpr int64_t kDnsBudgetUs = 20 * 1000;     // per poll, so one phone can't stall the task
+// Sockets (LWIP_MAX_SOCKETS = 16): web server 4 + 3 internal, DNS 1, the
+// rest for outbound HTTPS (Wi-Fi test, stop list) and headroom.
+static constexpr uint16_t kMaxWebSockets = 4;
+// Handlers: the page, save and the probes; room for the phase 6 API.
+static constexpr uint16_t kMaxUriHandlers = 24;
 static constexpr size_t kMaxEncodedSsidLength = kMaxWifiSsidLength * 3;
 static constexpr size_t kMaxEncodedPasswordLength = kMaxWifiPasswordLength * 3;
 static constexpr size_t kMaxSiteIdLength = 10;
@@ -401,12 +410,14 @@ static esp_err_t sendHtmlDocument(httpd_req_t* req, const char* title, const cha
     return sendHtmlDocumentEnd(req);
 }
 
-static esp_err_t sendRedirectResponse(httpd_req_t* req, const char* location) {
-    httpd_resp_set_status(req, "303 See Other");
+// Every unknown URL and every probe goes to the setup page: a 302 with a
+// small page as fallback for browsers that don't follow it.
+static esp_err_t sendRedirectToSetup(httpd_req_t* req) {
+    httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    httpd_resp_set_hdr(req, "Location", location);
-    httpd_resp_set_type(req, "text/plain");
-    return httpd_resp_send(req, "Redirect to the captive portal", HTTPD_RESP_USE_STRLEN);
+    httpd_resp_set_hdr(req, "Location", portal::kSetupUrl);
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, portal::redirectBody(), HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t sendSetupErrorResponse(httpd_req_t* req) {
@@ -908,49 +919,74 @@ static esp_err_t sendSetupPage(httpd_req_t* req) {
     return sendHtmlDocumentEnd(req);
 }
 
+static bool requestIsForSetupHost(httpd_req_t* req) {
+    char host[64] = {};
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        return httpd_req_get_hdr_value_len(req, "Host") == 0;
+    }
+    return portal::isSetupHost(host);
+}
+
 static esp_err_t handleSetupGetRequest(httpd_req_t* req) {
+    // A page asked for under another name (a probe host) moves to the box's
+    // own address, so the phone shows the address that will keep working.
+    if (!requestIsForSetupHost(req)) {
+        return sendRedirectToSetup(req);
+    }
     return sendSetupPage(req);
 }
 
-static esp_err_t handleSetupRedirectError(httpd_req_t* req, httpd_err_code_t error) {
-    (void)error;
-    return sendRedirectResponse(req, "/");
+static esp_err_t handleProbeRequest(httpd_req_t* req) {
+    return sendRedirectToSetup(req);
 }
 
-static bool configureCaptivePortalDhcp() {
-    esp_netif_t* ap_netif = esp_netif_get_handle_from_ifkey(kApNetifKey);
-    if (ap_netif == nullptr) {
-        ESP_LOGW(TAG, "AP netif not available for DHCP captive portal");
-        return false;
-    }
+static esp_err_t handleNotFound(httpd_req_t* req, httpd_err_code_t error) {
+    (void)error;
+    return sendRedirectToSetup(req);
+}
 
-    esp_err_t err = esp_netif_dhcps_stop(ap_netif);
-    if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
-        ESP_LOGW(TAG, "Failed to stop AP DHCP server: %s", esp_err_to_name(err));
-        return false;
+// Answers only phones on the setup network. The web server always listens on
+// every interface, so a connection from the home network (during the Wi-Fi
+// test the box is on both) is closed here.
+static bool sockaddrIpv4(const sockaddr_storage& address, uint8_t out[4]) {
+    if (address.ss_family == AF_INET) {
+        const auto* v4 = reinterpret_cast<const sockaddr_in*>(&address);
+        memcpy(out, &v4->sin_addr.s_addr, 4);
+        return true;
     }
-
-    err = esp_netif_dhcps_option(
-        ap_netif,
-        ESP_NETIF_OP_SET,
-        ESP_NETIF_CAPTIVEPORTAL_URI,
-        const_cast<char*>(kSetupPortalUrl),
-        strlen(kSetupPortalUrl)
-    );
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to set DHCP captive portal URI: %s", esp_err_to_name(err));
-        esp_netif_dhcps_start(ap_netif);
-        return false;
+    if (address.ss_family == AF_INET6) {
+        const auto* v6 = reinterpret_cast<const sockaddr_in6*>(&address);
+        const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&v6->sin6_addr);
+        static const uint8_t kMappedPrefix[12] = { 0,0,0,0,0,0,0,0,0,0,0xff,0xff };
+        if (memcmp(bytes, kMappedPrefix, sizeof(kMappedPrefix)) == 0) {
+            memcpy(out, bytes + 12, 4);
+            return true;
+        }
     }
+    return false;
+}
 
-    err = esp_netif_dhcps_start(ap_netif);
-    if (err != ESP_OK && err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
-        ESP_LOGW(TAG, "Failed to start AP DHCP server: %s", esp_err_to_name(err));
-        return false;
+static esp_err_t filterConnection(httpd_handle_t server, int sockfd) {
+    (void)server;
+    sockaddr_storage local {};
+    sockaddr_storage peer {};
+    socklen_t local_length = sizeof(local);
+    socklen_t peer_length = sizeof(peer);
+    uint8_t local_ip[4] = {};
+    uint8_t peer_ip[4] = {};
+
+    bool allowed =
+        getsockname(sockfd, reinterpret_cast<sockaddr*>(&local), &local_length) == 0 &&
+        getpeername(sockfd, reinterpret_cast<sockaddr*>(&peer), &peer_length) == 0 &&
+        sockaddrIpv4(local, local_ip) && sockaddrIpv4(peer, peer_ip) &&
+        memcmp(local_ip, portal::kSetupIp, 4) == 0 &&
+        portal::isInSetupSubnet(peer_ip);
+
+    if (!allowed) {
+        ESP_LOGW(TAG, "Closed a connection from outside the setup network");
+        return ESP_FAIL;
     }
-
-    ESP_LOGI(TAG, "DHCP captive portal URI -> %s", kSetupPortalUrl);
-    return true;
+    return ESP_OK;
 }
 
 static esp_err_t handleSetupSaveRequest(httpd_req_t* req) {
@@ -1114,6 +1150,17 @@ static bool startDnsServer() {
         return false;
     }
 
+    // Answer only on the setup network, never on the home network.
+    esp_netif_t* ap_netif = esp_netif_get_handle_from_ifkey(kApNetifKey);
+    ifreq iface {};
+    if (ap_netif == nullptr ||
+        esp_netif_get_netif_impl_name(ap_netif, iface.ifr_name) != ESP_OK ||
+        setsockopt(dns_socket, SOL_SOCKET, SO_BINDTODEVICE, &iface, sizeof(iface)) < 0) {
+        ESP_LOGW(TAG, "DNS bind to setup network failed: errno %d", errno);
+        close(dns_socket);
+        return false;
+    }
+
     sockaddr_in bind_addr {};
     bind_addr.sin_family = AF_INET;
     bind_addr.sin_port = htons(kDnsPort);
@@ -1146,90 +1193,14 @@ static void stopDnsServer() {
     s_dns_socket = -1;
 }
 
-static size_t skipDnsQuestionName(const uint8_t* packet, size_t packet_length, size_t offset) {
-    while (offset < packet_length) {
-        uint8_t label_length = packet[offset];
-        if (label_length == 0) {
-            return offset + 1;
-        }
-
-        if ((label_length & 0xc0) != 0 || offset + label_length >= packet_length) {
-            return 0;
-        }
-
-        offset += label_length + 1;
-    }
-
-    return 0;
-}
-
-static int buildDnsResponse(uint8_t* packet, int packet_length) {
-    if (packet == nullptr || packet_length < 12) {
-        return -1;
-    }
-
-    uint16_t question_count = static_cast<uint16_t>((packet[4] << 8) | packet[5]);
-    if (question_count == 0) {
-        return -1;
-    }
-
-    size_t name_end = skipDnsQuestionName(packet, static_cast<size_t>(packet_length), 12);
-    if (name_end == 0 || name_end + 4 > static_cast<size_t>(packet_length)) {
-        return -1;
-    }
-
-    uint16_t query_type = static_cast<uint16_t>((packet[name_end] << 8) | packet[name_end + 1]);
-    uint16_t query_class = static_cast<uint16_t>((packet[name_end + 2] << 8) | packet[name_end + 3]);
-
-    packet[2] |= 0x84;
-    packet[3] = 0x00;
-    packet[4] = 0x00;
-    packet[5] = 0x01;
-    packet[8] = 0x00;
-    packet[9] = 0x00;
-    packet[10] = 0x00;
-    packet[11] = 0x00;
-
-    if (query_type != 1 || query_class != 1) {
-        packet[6] = 0x00;
-        packet[7] = 0x00;
-        return static_cast<int>(name_end + 4);
-    }
-
-    size_t response_length = name_end + 4;
-    if (response_length + 16 > kMaxDnsPacketSize) {
-        return -1;
-    }
-
-    packet[6] = 0x00;
-    packet[7] = 0x01;
-
-    packet[response_length++] = 0xc0;
-    packet[response_length++] = 0x0c;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x01;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x01;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x00;
-    packet[response_length++] = 0x04;
-    packet[response_length++] = s_ap_ip_bytes[0];
-    packet[response_length++] = s_ap_ip_bytes[1];
-    packet[response_length++] = s_ap_ip_bytes[2];
-    packet[response_length++] = s_ap_ip_bytes[3];
-
-    return static_cast<int>(response_length);
-}
-
 static void pollDnsServer() {
     if (s_dns_socket < 0) {
         return;
     }
 
-    for (int i = 0; i < 4; i++) {
+    // Drain everything queued, within a time budget.
+    const int64_t deadline = esp_timer_get_time() + kDnsBudgetUs;
+    while (esp_timer_get_time() < deadline) {
         uint8_t packet[kMaxDnsPacketSize] = {};
         sockaddr_storage source_addr {};
         socklen_t source_addr_length = sizeof(source_addr);
@@ -1251,7 +1222,7 @@ static void pollDnsServer() {
             return;
         }
 
-        int response_length = buildDnsResponse(packet, received);
+        int response_length = portal::buildDnsResponse(packet, received, s_ap_ip_bytes);
         if (response_length <= 0) {
             continue;
         }
@@ -1283,8 +1254,10 @@ bool startSetupPortal(httpd_handle_t* server, QueueHandle_t system_in_queue, con
     s_setup_settings = settings;
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 4;
+    config.max_uri_handlers = kMaxUriHandlers;
+    config.max_open_sockets = kMaxWebSockets;
     config.lru_purge_enable = true;
+    config.open_fn = filterConnection;
 
     esp_err_t err = httpd_start(server, &config);
     if (err != ESP_OK) {
@@ -1307,15 +1280,25 @@ bool startSetupPortal(httpd_handle_t* server, QueueHandle_t system_in_queue, con
         .user_ctx = system_in_queue
     };
 
-    if (httpd_register_uri_handler(*server, &page_handler) != ESP_OK ||
-        httpd_register_uri_handler(*server, &save_handler) != ESP_OK ||
-        httpd_register_err_handler(*server, HTTPD_404_NOT_FOUND, &handleSetupRedirectError) != ESP_OK) {
-        httpd_stop(*server);
-        *server = nullptr;
-        return false;
+    httpd_uri_t probe_handler = {
+        .uri = nullptr,
+        .method = HTTP_GET,
+        .handler = &handleProbeRequest,
+        .user_ctx = nullptr
+    };
+
+    bool registered =
+        httpd_register_uri_handler(*server, &page_handler) == ESP_OK &&
+        httpd_register_uri_handler(*server, &save_handler) == ESP_OK &&
+        httpd_register_err_handler(*server, HTTPD_404_NOT_FOUND, &handleNotFound) == ESP_OK;
+
+    // Probes get an explicit redirect; anything else unknown gets the 404 one.
+    for (size_t i = 0; i < portal::kCaptiveProbeCount; i++) {
+        probe_handler.uri = portal::kCaptiveProbePaths[i];
+        registered = registered && httpd_register_uri_handler(*server, &probe_handler) == ESP_OK;
     }
 
-    if (!configureCaptivePortalDhcp()) {
+    if (!registered) {
         httpd_stop(*server);
         *server = nullptr;
         return false;

@@ -15,6 +15,11 @@ static uint32_t ticksToMs(TickType_t ticks) {
     return static_cast<uint32_t>(ticks) * portTICK_PERIOD_MS;
 }
 
+static void logSetupEnd(eventlog::SetupEndReason reason) {
+    eventlog::SetupEndPayload payload { static_cast<uint8_t>(reason) };
+    eventLogRecordPayload(eventlog::RecordType::SETUP_END, payload);
+}
+
 SystemManager::SystemManager(Queues* queues, Display* display)
     : system_in_queue_(queues->system_in_queue),
       network_in_queue_(queues->network_in_queue),
@@ -117,6 +122,8 @@ void SystemManager::startRuntime() {
     if (boot_mode == BootMode::SETUP) {
         network_state_ = {};
         network_state_.status = NetworkStatus::SETUP;
+        setup_started_tick_ = xTaskGetTickCount();
+        eventLogRecord(eventlog::RecordType::SETUP_START);
         sendModeRequest(NetworkCommandType::START_SETUP_MODE);
     }
     else {
@@ -151,6 +158,7 @@ void SystemManager::handleShortPress() {
         network_state_.status == NetworkStatus::SETUP_ERROR) {
         if (decideBootMode(settings_) == BootMode::NORMAL) {
             ESP_LOGI(TAG, "Button cancelled setup");
+            logSetupEnd(eventlog::SetupEndReason::CANCELLED);
             startNormalMode();
             updateScreen(xTaskGetTickCount());
         }
@@ -185,6 +193,8 @@ void SystemManager::handleForceSetup() {
     local_problem_code_ = 0;
     network_state_ = {};
     network_state_.status = NetworkStatus::SETUP;
+    setup_started_tick_ = xTaskGetTickCount();
+    eventLogRecord(eventlog::RecordType::SETUP_START);
     screen_machine_.reset();
     sendModeRequest(NetworkCommandType::START_SETUP_MODE);
     display_->playAnimation(DisplayAnimation::NONE);
@@ -205,6 +215,7 @@ void SystemManager::handleSetupConfig(const SetupConfig& setup_config) {
     }
 
     local_problem_code_ = 0;
+    logSetupEnd(eventlog::SetupEndReason::SAVED);
     startNormalMode();
     updateScreen(xTaskGetTickCount());
 }
@@ -289,6 +300,20 @@ bool SystemManager::requestMode(NetworkCommandType command_type) {
 void SystemManager::sendModeRequest(NetworkCommandType command_type) {
     command_pending_ = !requestMode(command_type);
     pending_command_ = command_type;
+}
+
+// Setup closes by itself after 10 min, but only when the box has settings
+// to go back to. Without settings it stays open until it's finished.
+void SystemManager::checkSetupTimeout(TickType_t now) {
+    if (network_state_.status != NetworkStatus::SETUP ||
+        decideBootMode(settings_) != BootMode::NORMAL ||
+        ticksToMs(now - setup_started_tick_) < kSetupTimeoutMs_) {
+        return;
+    }
+    ESP_LOGI(TAG, "Setup timed out");
+    logSetupEnd(eventlog::SetupEndReason::TIMEOUT);
+    startNormalMode();
+    updateScreen(now);
 }
 
 void SystemManager::retryPendingRequest() {
@@ -388,6 +413,7 @@ void SystemManager::systemTask(void* pvParameters) {
 
         // Time alone changes the screen (data gets old, `?` becomes `x`).
         self->retryPendingRequest();
+        self->checkSetupTimeout(xTaskGetTickCount());
         self->updateScreen(xTaskGetTickCount());
 
         self->display_->setState(self->buildDisplayState());

@@ -117,3 +117,12 @@ add_host_test(nasta_mini_screen_unit_tests
         ../components/system_manager
         ../components/button_driver
 )
+
+add_host_test(nasta_mini_portal_unit_tests
+    SOURCES
+        main/portal_unit_tests_main.cpp
+        ../components/network_manager/portal_http.cpp
+        ../components/network_manager/test/portal_http_unit_test.cpp
+    INCLUDE_DIRS
+        ../components/network_manager
+)
