@@ -22,6 +22,7 @@ enum class RenderKind : uint8_t {
     CHECK,
     TEXT,
     HOLD_FILL,
+    START_MARKER,
     DIRECTION_LEFT,
     DIRECTION_RIGHT
 };
@@ -154,6 +155,11 @@ void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b) {
     last_render.red = r;
     last_render.green = g;
     last_render.blue = b;
+}
+
+void LedMatrix::showStartMarker() {
+    clearLastRender();
+    last_render.kind = RenderKind::START_MARKER;
 }
 
 void LedMatrix::showHoldFill(uint8_t rows) {
@@ -570,4 +576,38 @@ void test_display_hold_fill_covers_everything(void)
     runFrames(1);
     TEST_ASSERT_EQUAL(RenderKind::HOLD_FILL, last_render.kind);
     TEST_ASSERT_EQUAL_UINT8(3, last_render.rows);
+}
+
+void test_display_setup_code_cycles_marker_then_pairs(void)
+{
+    DisplayState state {};
+    state.system_state = SystemState::SETUP;
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::SETUP, last_render.kind);   // no code yet: pattern
+
+    strcpy(state.setup_code, "12345678");
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::START_MARKER, last_render.kind);
+    runFrames(kSetupCodeSlotFrames);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+    TEST_ASSERT_EQUAL_STRING("12", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(last_render.red, last_render.blue);   // white
+    runFrames(kSetupCodeSlotFrames * 3);
+    TEST_ASSERT_EQUAL_STRING("78", last_render.text);
+    runFrames(kSetupCodeSlotFrames);
+    TEST_ASSERT_EQUAL(RenderKind::START_MARKER, last_render.kind);
+}
+
+void test_display_lockout_shows_cross_for_3_s(void)
+{
+    DisplayState state {};
+    state.system_state = SystemState::CONNECTING;
+    display_under_test.setState(state);
+    display_under_test.playAnimation(DisplayAnimation::LOCKOUT);
+    runFrames(30);
+    TEST_ASSERT_EQUAL(RenderKind::CROSS, last_render.kind);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::CONNECTING, last_render.kind);
 }

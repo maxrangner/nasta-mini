@@ -32,7 +32,13 @@ class NetworkManager {
     Mode mode_ = Mode::NONE;
     bool wifi_ready_ = false;
     TickType_t next_wifi_init_ = 0;
-    char setup_ssid_[33] = {};          // new at every setup
+    // Setup network: new at every setup, RAM only.
+    char setup_ssid_[33] = {};
+    char setup_code_[kSetupCodeLength + 1] = {};
+    char setup_token_[33] = {};         // session token for the setup page
+    bool phone_joined_ = false;
+    TickType_t phone_joined_tick_ = 0;
+    static constexpr uint32_t kIdlePhoneMs_ = 30 * 1000;
 
     // Wi-Fi connection in normal mode (never gives up, see connection_machine.h).
     policy::ConnectionMachine connection_ {};
@@ -62,6 +68,10 @@ class NetworkManager {
     bool buildApiUrl();
     bool ensureWifi(TickType_t now);
     void startSetupMode();
+    void makeSetupSecrets();
+    void clearSetupSecrets();
+    void processSetup(TickType_t now);
+    void factoryReset();
     void startNormalMode(const DeviceSettings& settings);
     void handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
     void runWifiAction(policy::WifiAction action, TickType_t now);

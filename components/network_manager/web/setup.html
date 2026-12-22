@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nästa Mini setup</title>
+<style>
+:root {
+  --bg: #eef3f7; --bg-accent: #d7e5f2; --card: #ffffff; --card-border: #d8e1e8;
+  --text: #14212b; --muted: #5c6b76; --accent: #0f6d95; --accent-contrast: #ffffff;
+  --input-bg: #f8fbfd; --input-border: #c6d2db; --danger: #b53d32; --success: #1f7a4f;
+  --radius: 20px; --shadow: 0 18px 48px rgba(20, 33, 43, 0.12); --max-width: 520px;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; font-family: Arial, Helvetica, sans-serif; color: var(--text);
+  background: radial-gradient(circle at top, var(--bg-accent), transparent 40%),
+              linear-gradient(180deg, #f7fafc 0%, var(--bg) 100%);
+  padding: 20px 14px 28px;
+}
+.shell { max-width: var(--max-width); margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--card-border); border-radius: var(--radius);
+        box-shadow: var(--shadow); overflow: hidden; margin-bottom: 18px; }
+.hero, .content { padding: 22px; }
+.hero { border-bottom: 1px solid var(--card-border); }
+.badge { display: inline-block; padding: 6px 10px; border-radius: 999px; background: rgba(15, 109, 149, 0.1);
+         color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+h1 { margin: 14px 0 10px; font-size: 30px; line-height: 1.05; }
+h2 { margin: 0 0 6px; font-size: 18px; }
+p { margin: 0; color: var(--muted); line-height: 1.5; }
+fieldset { margin: 0 0 24px; padding: 0; border: 0; }
+legend { margin-bottom: 12px; padding: 0; font-size: 18px; font-weight: 700; }
+.field { margin-top: 14px; }
+label { display: block; margin-bottom: 6px; font-weight: 700; }
+.hint { display: block; margin-top: 6px; color: var(--muted); font-size: 14px; }
+input, select, button { width: 100%; border-radius: 14px; border: 1px solid var(--input-border);
+                        background: var(--input-bg); color: var(--text); font: inherit; }
+input, select { padding: 13px 14px; }
+input:focus, select:focus, button:focus { outline: none; border-color: var(--accent);
+                                          box-shadow: 0 0 0 4px rgba(15, 109, 149, 0.14); }
+.password-wrap { position: relative; }
+.password-wrap input { padding-right: 92px; }
+.toggle { position: absolute; top: 50%; right: 8px; width: auto; margin: 0; padding: 8px 12px;
+          transform: translateY(-50%); border-radius: 10px; background: #fff; font-size: 14px; font-weight: 700; }
+.primary, .danger { margin-top: 6px; padding: 14px 16px; border: 0; font-weight: 700; cursor: pointer; }
+.primary { background: var(--accent); color: var(--accent-contrast); }
+.danger { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+button[disabled] { opacity: 0.6; cursor: default; }
+.status { border-left: 4px solid var(--accent); padding-left: 12px; margin-bottom: 14px; }
+.status.success { border-left-color: var(--success); }
+.status.error { border-left-color: var(--danger); }
+.footer-note { margin-top: 14px; font-size: 14px; }
+.legal-note { margin-top: 16px; font-size: 12px; line-height: 1.6; }
+.link { color: var(--accent); font-weight: 700; text-decoration: none; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="card">
+    <div class="hero">
+      <span class="badge">Setup mode</span>
+      <h1>Nästa Mini</h1>
+      <p>Connect Wi-Fi and choose a stop for live departures.</p>
+    </div>
+    <div class="content">
+      <p class="status error" id="problem" hidden></p>
+      <p class="status error" id="error" hidden></p>
+
+      <form id="setup-form" hidden>
+        <fieldset>
+          <legend>Wi-Fi</legend>
+          <div class="field">
+            <label for="ssid">Wi-Fi name</label>
+            <input id="ssid" name="ssid" maxlength="32" placeholder="Home Wi-Fi" autocomplete="off" required>
+          </div>
+          <div class="field">
+            <label for="password">Wi-Fi password</label>
+            <div class="password-wrap">
+              <input id="password" name="password" type="password" maxlength="64" autocomplete="off">
+              <button class="toggle" type="button" id="toggle-password">Show</button>
+            </div>
+            <span class="hint" id="password-hint">Leave empty for an open network.</span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Departure settings</legend>
+          <div class="field">
+            <label for="site_id">SL site id</label>
+            <input id="site_id" name="site_id" type="number" min="1" inputmode="numeric" placeholder="Example: 9192" required>
+            <span class="hint">Enter the stop or station id used by the SL API.</span>
+          </div>
+          <div class="field">
+            <label for="transport">Transport filter</label>
+            <select id="transport" name="transport">
+              <option value="">Any</option>
+              <option value="METRO">Metro</option>
+              <option value="TRAIN">Train</option>
+              <option value="BUS">Bus</option>
+              <option value="TRAM">Tram</option>
+            </select>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Display</legend>
+          <div class="field">
+            <label for="walk_time">Walk time (minutes)</label>
+            <input id="walk_time" name="walk_time" type="number" min="0" max="255" inputmode="numeric" required>
+            <span class="hint">Used to calculate when a departure is no longer realistically reachable.</span>
+          </div>
+          <div class="field">
+            <label for="brightness">Brightness</label>
+            <select id="brightness" name="brightness">
+              <option value="low">Low</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="direction">Startup direction</label>
+            <select id="direction" name="direction">
+              <option value="1">Direction 1</option>
+              <option value="2">Direction 2</option>
+            </select>
+            <span class="hint">A short button press switches direction later.</span>
+          </div>
+          <div class="field">
+            <label for="arrow_direction">Direction arrows</label>
+            <select id="arrow_direction" name="arrow_direction">
+              <option value="normal">Normal</option>
+              <option value="flipped">Flipped</option>
+            </select>
+            <span class="hint">Flip left and right arrow feedback if the current mapping feels backwards.</span>
+          </div>
+          <div class="field">
+            <label for="rotate_display">Display rotation</label>
+            <select id="rotate_display" name="rotate_display">
+              <option value="normal">Normal</option>
+              <option value="rotated">Rotated 180°</option>
+            </select>
+            <span class="hint">Rotate 180° if the device is mounted upside-down.</span>
+          </div>
+        </fieldset>
+
+        <button class="primary" type="submit" id="save-button">Save and restart</button>
+        <p class="footer-note">The device leaves setup mode after saving.</p>
+      </form>
+
+      <div id="saved" hidden>
+        <p class="status success">Settings saved. The device is switching to normal Wi-Fi mode now. You can close this page.</p>
+      </div>
+
+      <p class="footer-note legal-note">This product is based on information retrieved from <a class="link" href="https://www.trafiklab.se/">Trafiklab.se</a>.</p>
+    </div>
+  </div>
+
+  <div class="card" id="reset-card" hidden>
+    <div class="content">
+      <h2>Erase everything</h2>
+      <p>Removes Wi-Fi, stop, settings and logs. The device restarts in setup mode.</p>
+      <button class="danger" type="button" id="reset-button">Erase everything</button>
+      <p class="status success" id="reset-done" hidden>Erased. The device is restarting.</p>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var token = '';
+  var savedSsid = '';
+  var hasPassword = false;
+  var $ = function (id) { return document.getElementById(id); };
+  var form = $('setup-form');
+
+  var problems = {
+    41: 'The Wi-Fi password was rejected. Check the Wi-Fi name and password.',
+    42: 'The Wi-Fi network was never found. Check the Wi-Fi name.',
+    43: 'SL does not know this stop. Check the site id.',
+    53: 'The device restarted several times because of a fault. If it keeps happening, erase everything and set it up again.'
+  };
+
+  function showError(text) {
+    $('error').textContent = text;
+    $('error').hidden = !text;
+  }
+
+  function updatePasswordHint() {
+    var sameNetwork = $('ssid').value === savedSsid;
+    $('password-hint').textContent = (hasPassword && sameNetwork)
+      ? 'Saved password kept. Type a new one only to change it.'
+      : 'Leave empty for an open network.';
+  }
+
+  function request(method, url, body) {
+    var options = { method: method, headers: {} };
+    if (body) {
+      options.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      options.headers['X-Setup-Token'] = token;
+      options.body = body;
+    }
+    return fetch(url, options).then(function (response) {
+      return response.json().then(function (json) {
+        if (!response.ok) { throw new Error(json.error || 'error'); }
+        return json;
+      });
+    });
+  }
+
+  request('GET', '/api/state').then(function (state) {
+    token = state.token;
+    savedSsid = state.ssid;
+    hasPassword = state.has_password;
+    $('ssid').value = state.ssid;
+    $('site_id').value = state.site_id ? state.site_id : '';
+    $('transport').value = state.transport;
+    $('walk_time').value = state.walk_time;
+    $('brightness').value = state.brightness;
+    $('direction').value = String(state.direction);
+    $('arrow_direction').value = state.arrows;
+    $('rotate_display').value = state.rotate;
+    if (problems[state.failure]) {
+      $('problem').textContent = problems[state.failure];
+      $('problem').hidden = false;
+    }
+    updatePasswordHint();
+    form.hidden = false;
+    $('reset-card').hidden = false;
+  }).catch(function () {
+    showError('Could not load the settings. Reload the page.');
+  });
+
+  $('ssid').addEventListener('input', updatePasswordHint);
+
+  $('toggle-password').addEventListener('click', function () {
+    var hidden = $('password').type === 'password';
+    $('password').type = hidden ? 'text' : 'password';
+    this.textContent = hidden ? 'Hide' : 'Show';
+  });
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    showError('');
+    var button = $('save-button');
+    button.disabled = true;
+    button.textContent = 'Saving...';
+    var body = new URLSearchParams(new FormData(form)).toString();
+    request('POST', '/api/save', body).then(function () {
+      form.hidden = true;
+      $('reset-card').hidden = true;
+      $('saved').hidden = false;
+    }).catch(function () {
+      button.disabled = false;
+      button.textContent = 'Save and restart';
+      showError('The settings were not saved. Check the fields and try again.');
+    });
+  });
+
+  $('reset-button').addEventListener('click', function () {
+    if (!confirm('Erase all settings and logs?')) { return; }
+    if (!confirm('Are you sure? This cannot be undone.')) { return; }
+    this.disabled = true;
+    request('POST', '/api/reset', 'confirm=erase').then(function () {
+      form.hidden = true;
+      $('reset-done').hidden = false;
+    }).catch(function () {
+      $('reset-button').disabled = false;
+      showError('Erasing failed. Try again.');
+    });
+  });
+})();
+</script>
+</body>
+</html>

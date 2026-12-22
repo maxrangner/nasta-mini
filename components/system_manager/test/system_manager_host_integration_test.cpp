@@ -615,3 +615,61 @@ void test_system_manager_setup_without_settings_never_times_out(void)
     TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
     TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
 }
+
+static void sendSetupCode(const char* code) {
+    SystemEvent system_event {};
+    system_event.type = SystemEventType::SHOW_SETUP_CODE;
+    strcpy(system_event.setup_code, code);
+    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+}
+
+void test_system_manager_shows_the_setup_code_only_in_setup(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::SETUP, display_state.system_state);
+    TEST_ASSERT_EQUAL_STRING("01234567", display_state.setup_code);
+
+    // Leaving setup forgets it.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    TEST_ASSERT_EQUAL_STRING("", currentDisplayState().setup_code);
+}
+
+void test_system_manager_lockout_with_settings_goes_back_to_departures(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    drainNetworkQueue();
+
+    NetworkState network_state {};
+    network_state.status = NetworkStatus::SETUP_LOCKED;
+    sendNetworkState(network_state);
+
+    TEST_ASSERT_EQUAL(DisplayAnimation::LOCKOUT, last_animation);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
+}
+
+void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void)
+{
+    loaded_settings_stub = makeSetupModeSettings();
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    NetworkState network_state {};
+    network_state.status = NetworkStatus::SETUP_LOCKED;
+    sendNetworkState(network_state);
+
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(ProblemSymbol::BANG, display_state.problem_symbol);
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_SETUP_MODE, command.type);
+}

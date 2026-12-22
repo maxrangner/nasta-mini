@@ -123,6 +123,10 @@ add_host_test(nasta_mini_portal_unit_tests
         main/portal_unit_tests_main.cpp
         ../components/network_manager/portal_http.cpp
         ../components/network_manager/test/portal_http_unit_test.cpp
+        ../components/network_manager/setup_api.cpp
+        ../components/network_manager/test/setup_api_unit_test.cpp
+        ../components/common/utils.cpp
     INCLUDE_DIRS
         ../components/network_manager
+        ../components/common
 )

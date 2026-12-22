@@ -32,7 +32,7 @@ void eventLogRecordHealth(int8_t rssi);
 
 uint32_t eventLogBootCount();
 
-// Factory reset: erases the flash ring and the RAM text log.
+// Factory reset: erases the flash ring, the RAM text log and a stored crash dump.
 bool eventLogEraseAll();
 
 // Visits records oldest first while holding the log lock.

@@ -35,6 +35,7 @@ class SystemManager {
     uint8_t local_problem_code_ = 0;    // 52 when saving settings failed
 
     TickType_t setup_started_tick_ = 0;
+    char setup_code_[kSetupCodeLength + 1] = {};   // RAM only, never logged
 
     // Long-press fill.
     bool button_down_ = false;
@@ -55,6 +56,8 @@ private:
     void startRuntime();
     void handleSystemEvent(const SystemEvent& system_event);
     void handleNetworkState(const NetworkState& network_state);
+    void handleSetupCode(const char* code);
+    void handleSetupLockout();
     void handleShortPress();
     void handleToggleDirection();
     void handleForceSetup();

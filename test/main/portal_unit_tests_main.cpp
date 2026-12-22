@@ -7,6 +7,12 @@ void test_portal_host_and_subnet_checks(void);
 void test_portal_redirect_body_points_at_the_setup_page(void);
 void test_portal_dns_answers_a_queries_with_the_setup_address(void);
 void test_portal_dns_fuzz(void);
+void test_setup_api_code_and_token_format(void);
+void test_setup_api_token_and_origin_checks(void);
+void test_setup_api_form_values(void);
+void test_setup_api_parses_the_settings_form(void);
+void test_setup_api_json_escape(void);
+void test_setup_api_form_fuzz(void);
 
 void setUp(void)
 {
@@ -27,6 +33,12 @@ int main(void)
     RUN_TEST(test_portal_redirect_body_points_at_the_setup_page);
     RUN_TEST(test_portal_dns_answers_a_queries_with_the_setup_address);
     RUN_TEST(test_portal_dns_fuzz);
+    RUN_TEST(test_setup_api_code_and_token_format);
+    RUN_TEST(test_setup_api_token_and_origin_checks);
+    RUN_TEST(test_setup_api_form_values);
+    RUN_TEST(test_setup_api_parses_the_settings_form);
+    RUN_TEST(test_setup_api_json_escape);
+    RUN_TEST(test_setup_api_form_fuzz);
 
     return UNITY_END();
 }

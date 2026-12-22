@@ -206,6 +206,12 @@ void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b) {
     drawGraphic(graphic);
 }
 
+// White `>` before the setup code.
+void LedMatrix::showStartMarker() {
+    setColor(brightness_, brightness_, brightness_);
+    drawGraphic(kStartMarker);
+}
+
 // Long-press progress: white rows filling from the bottom.
 void LedMatrix::showHoldFill(uint8_t rows) {
     if (led_strip_ == nullptr) return;

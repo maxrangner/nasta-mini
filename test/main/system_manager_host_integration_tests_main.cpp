@@ -18,6 +18,9 @@ void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(voi
 void test_system_manager_flips_arrow_mapping_when_setting_is_on(void);
 void test_system_manager_setup_times_out_after_10_min_only_with_settings(void);
 void test_system_manager_setup_without_settings_never_times_out(void);
+void test_system_manager_shows_the_setup_code_only_in_setup(void);
+void test_system_manager_lockout_with_settings_goes_back_to_departures(void);
+void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void);
 
 int main(void)
 {
@@ -41,6 +44,9 @@ int main(void)
     RUN_TEST(test_system_manager_flips_arrow_mapping_when_setting_is_on);
     RUN_TEST(test_system_manager_setup_times_out_after_10_min_only_with_settings);
     RUN_TEST(test_system_manager_setup_without_settings_never_times_out);
+    RUN_TEST(test_system_manager_shows_the_setup_code_only_in_setup);
+    RUN_TEST(test_system_manager_lockout_with_settings_goes_back_to_departures);
+    RUN_TEST(test_system_manager_lockout_without_settings_shows_bang_until_pressed);
 
     return UNITY_END();
 }

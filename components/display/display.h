@@ -10,7 +10,8 @@ enum class DisplayAnimation : uint8_t {
     BOOT,
     DIRECTION_LEFT,
     DIRECTION_RIGHT,
-    SHOW_CODE           // the problem code for 3 s (short press on a problem)
+    SHOW_CODE,          // the problem code for 3 s (short press on a problem)
+    LOCKOUT             // red `x` for 3 s: setup closed after wrong codes
 };
 
 struct DisplayState {
@@ -23,7 +24,11 @@ struct DisplayState {
     ProblemWord problem_word = ProblemWord::NONE;
     uint8_t problem_code = 0;
     uint8_t hold_rows = 0;      // long-press fill, 0 = not shown
+    char setup_code[kSetupCodeLength + 1] = {};   // in setup: the network's code
 };
+
+// Setup code cycle: a white `>` then the 4 digit pairs, about 1.5 s each.
+static constexpr uint32_t kSetupCodeSlotFrames = 15;
 
 // Problem message sequence: the symbol for about 5 s, then each word frame
 // for about 1 s (frames are 100 ms). Returns the 2-character text to show at
@@ -51,5 +56,6 @@ private:
     void renderState();
     void showDeparture();
     void showProblem();
+    void showSetup();
     void problemColor(uint8_t* r, uint8_t* g, uint8_t* b) const;
 };

@@ -32,6 +32,11 @@ Screen decide(const Inputs& in) {
     if (in.status == NetworkStatus::SETUP_ERROR) {
         return problemScreen(ProblemSymbol::CROSS, ProblemWord::NONE, 0);
     }
+    // Setup closed after wrong codes on a box without settings: open setup
+    // again with the button.
+    if (in.status == NetworkStatus::SETUP_LOCKED) {
+        return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, 0);
+    }
 
     // `!`: go to setup. Wins over everything else.
     if (in.problem == ProblemArea::SETUP_NEEDED) {

@@ -12,6 +12,7 @@ void test_v7_settings_blob_from_1_0_0_still_loads(void);
 void test_jsonNestingWithin_accepts_sl_shaped_json(void);
 void test_jsonNestingWithin_ignores_brackets_inside_strings(void);
 void test_jsonNestingWithin_rejects_deep_nesting_and_null(void);
+void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_network(void);
 
 void setUp(void)
 {
@@ -37,6 +38,7 @@ int main(void)
     RUN_TEST(test_jsonNestingWithin_accepts_sl_shaped_json);
     RUN_TEST(test_jsonNestingWithin_ignores_brackets_inside_strings);
     RUN_TEST(test_jsonNestingWithin_rejects_deep_nesting_and_null);
+    RUN_TEST(test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_network);
 
     return UNITY_END();
 }

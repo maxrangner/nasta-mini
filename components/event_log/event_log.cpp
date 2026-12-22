@@ -313,6 +313,8 @@ uint32_t eventLogBootCount() {
 }
 
 bool eventLogEraseAll() {
+    esp_core_dump_image_erase();
+
     portENTER_CRITICAL_SAFE(&s_ram_log_lock);
     ramLogReset();
     portEXIT_CRITICAL_SAFE(&s_ram_log_lock);

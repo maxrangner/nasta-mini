@@ -169,13 +169,33 @@ esp_err_t WifiInterface::setStaConfig(const WifiSettings& settings) {
     return esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 }
 
-esp_err_t WifiInterface::setApConfig(const char* ssid) {
+esp_err_t WifiInterface::setApConfig(const char* ssid, const char* password) {
     esp_err_t err = setApAddress();
     if (err != ESP_OK) {
         return err;
     }
-    wifi_config_t ap_config = toApConfig(ssid);
-    return esp_wifi_set_config(WIFI_IF_AP, &ap_config);
+    wifi_config_t ap_config = toApConfig(ssid, password);
+    err = esp_wifi_set_config(WIFI_IF_AP, &ap_config);
+    memset(&ap_config, 0, sizeof(ap_config));
+    return err;
+}
+
+esp_err_t WifiInterface::deauthPhones() {
+    return esp_wifi_deauth_sta(0);
+}
+
+// Runs in the event task. Counting here (not through the network queue,
+// where an event could be lost or late) makes the limit hold. At the limit
+// the phones are dropped at once; the network task then closes the network.
+void WifiInterface::countWrongCode() {
+    uint8_t count = static_cast<uint8_t>(wrong_codes_.fetch_add(1) + 1);
+    eventLogRecord(eventlog::RecordType::SETUP_WRONG_CODE);
+    if (count == kMaxWrongSetupCodes) {
+        ESP_LOGW(TAG, "Too many wrong setup codes, closing setup");
+        esp_wifi_deauth_sta(0);
+        eventLogRecord(eventlog::RecordType::SETUP_LOCKOUT);
+        sendLinkEvent(WifiLinkEvent::LINK_AP_LOCKOUT, 0);
+    }
 }
 
 // The setup network uses 4.3.2.1 (see portal_http.h for why). The DHCP
@@ -211,6 +231,10 @@ void WifiInterface::wifiEventCallback(void* arg,
     void* event_data) {
     auto* self = static_cast<WifiInterface*>(arg);
     logWifiEvent(event_base, event_id, event_data);
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_AP_WRONG_PASSWORD) {
+        self->countWrongCode();
+        return;
+    }
     WifiLinkEvent event {};
     if (self->toWifiLinkEvent(event_base, event_id, &event)) {
         uint8_t reason = 0;
@@ -235,16 +259,24 @@ wifi_config_t WifiInterface::toStaConfig(const WifiSettings& settings) {
     return credentials;
 }
 
-wifi_config_t WifiInterface::toApConfig(const char* ssid) {
+wifi_config_t WifiInterface::toApConfig(const char* ssid, const char* password) {
     wifi_config_t config = {};
     size_t ssid_length = strnlen(ssid, sizeof(config.ap.ssid));
+    size_t password_length = strnlen(password, sizeof(config.ap.password) - 1);
 
     memcpy(config.ap.ssid, ssid, ssid_length);
     config.ap.ssid_len = ssid_length;
+    memcpy(config.ap.password, password, password_length);
     // One phone at a time: setup is done by one person.
     config.ap.max_connection = 1;
-    config.ap.authmode = WIFI_AUTH_OPEN;
     config.ap.channel = 1;
+    // WPA3 only, never mixed with WPA2: with WPA2 an 8-digit code could be
+    // cracked offline from one recorded handshake. Both fields set explicitly
+    // (zero means "unspecified", not the documented default).
+    config.ap.authmode = WIFI_AUTH_WPA3_PSK;
+    config.ap.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    config.ap.pmf_cfg.capable = true;
+    config.ap.pmf_cfg.required = true;
 
     return config;
 }
@@ -326,6 +358,16 @@ bool WifiInterface::toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkE
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_AP_START) {
         *event = WifiLinkEvent::LINK_AP_ACTIVE;
+        return true;
+    }
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
+        *event = WifiLinkEvent::LINK_AP_PHONE_JOINED;
+        return true;
+    }
+
+    if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STADISCONNECTED) {
+        *event = WifiLinkEvent::LINK_AP_PHONE_LEFT;
         return true;
     }
 

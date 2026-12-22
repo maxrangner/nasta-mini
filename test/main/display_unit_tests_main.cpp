@@ -20,6 +20,8 @@ void test_display_new_message_starts_from_its_symbol(void);
 void test_display_bang_sleeping_and_check(void);
 void test_display_show_code_animation_lasts_3_s(void);
 void test_display_hold_fill_covers_everything(void);
+void test_display_setup_code_cycles_marker_then_pairs(void);
+void test_display_lockout_shows_cross_for_3_s(void);
 
 int main(void)
 {
@@ -45,6 +47,8 @@ int main(void)
     RUN_TEST(test_display_bang_sleeping_and_check);
     RUN_TEST(test_display_show_code_animation_lasts_3_s);
     RUN_TEST(test_display_hold_fill_covers_everything);
+    RUN_TEST(test_display_setup_code_cycles_marker_then_pairs);
+    RUN_TEST(test_display_lockout_shows_cross_for_3_s);
 
     return UNITY_END();
 }

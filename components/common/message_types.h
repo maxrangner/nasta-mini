@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include "settings.h"
 
@@ -7,13 +8,17 @@ enum class WifiLinkEvent {
     LINK_CONNECTED_STA,     // got an IP address
     LINK_AP_ACTIVE,
     LINK_ASSOCIATED,        // joined the router, no IP yet
-    LINK_LOST_IP
+    LINK_LOST_IP,
+    LINK_AP_PHONE_JOINED,   // a phone joined the setup network
+    LINK_AP_PHONE_LEFT,
+    LINK_AP_LOCKOUT         // too many wrong setup codes
 };
 
 enum class NetworkCommandType {
     WIFI_LINK_EVENT,
     START_NORMAL_MODE,
-    START_SETUP_MODE
+    START_SETUP_MODE,
+    FACTORY_RESET           // from the setup page; done by the network task
 };
 
 struct NetworkCommand {
@@ -27,6 +32,7 @@ enum class NetworkStatus : uint8_t {
     CONNECTING,
     SETUP,
     SETUP_ERROR,
+    SETUP_LOCKED,           // setup closed after too many wrong codes
     CONNECTED,
     NO_DEPARTURES,
     DEPARTURES
@@ -103,11 +109,17 @@ enum class SystemEventType {
     SHORT_PRESS,        // released before 0.5 s
     BUTTON_CANCEL,      // released between 0.5 and 3 s: nothing happens
     FORCE_SETUP,        // released after 3 s or more
-    SETUP_CONFIG
+    SETUP_CONFIG,
+    SHOW_SETUP_CODE     // the setup network's code, shown on the display
 };
+
+static constexpr size_t kSetupCodeLength = 8;
+// Wrong setup codes before the setup network closes (one count per button press).
+static constexpr uint8_t kMaxWrongSetupCodes = 3;
 
 struct SystemEvent {
     SystemEventType type = SystemEventType::NETWORK_STATE;
     NetworkState network_state {};
     SetupConfig setup_config {};
+    char setup_code[kSetupCodeLength + 1] = {};   // RAM only, never logged
 };

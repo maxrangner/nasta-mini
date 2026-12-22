@@ -8,6 +8,7 @@ static LedMatrix matrix_instance {};
 
 static constexpr uint32_t kDirectionHoldFrames_ = 5;
 static constexpr uint32_t kShowCodeFrames_ = 30;
+static constexpr uint32_t kLockoutFrames_ = 30;
 
 struct DepartureColor { uint8_t red; uint8_t green; uint8_t blue; };
 
@@ -17,6 +18,7 @@ static uint32_t animationFrameLimit(DisplayAnimation animation) {
         case DisplayAnimation::DIRECTION_LEFT:
         case DisplayAnimation::DIRECTION_RIGHT: return kDirectionHoldFrames_;
         case DisplayAnimation::SHOW_CODE:       return kShowCodeFrames_;
+        case DisplayAnimation::LOCKOUT:         return kLockoutFrames_;
         case DisplayAnimation::NONE:            return 0;
     }
     return 0;
@@ -100,7 +102,8 @@ void Display::setState(const DisplayState& state) {
     if (state.system_state != state_.system_state ||
         state.problem_symbol != state_.problem_symbol ||
         state.problem_word != state_.problem_word ||
-        state.problem_code != state_.problem_code) {
+        state.problem_code != state_.problem_code ||
+        strcmp(state.setup_code, state_.setup_code) != 0) {
         problem_frame_ = 0;
     }
     state_ = state;
@@ -130,6 +133,7 @@ void Display::update() {
                 matrix_->showText(code_text, r, g, b);
                 break;
             }
+            case DisplayAnimation::LOCKOUT:         matrix_->showCross();             break;
             case DisplayAnimation::NONE:            break;
         }
         anim_frame_++;
@@ -150,12 +154,30 @@ void Display::renderState() {
         case SystemState::BOOT:           matrix_->clear();                  break;
         case SystemState::CONNECTING:     matrix_->showConnecting(frame_);   break;
         case SystemState::CONNECTED:      matrix_->showConnected();          break;
-        case SystemState::SETUP:          matrix_->showSetup(frame_);        break;
+        case SystemState::SETUP:          showSetup();                       break;
         case SystemState::NO_DEPARTURES:  matrix_->showSleeping(frame_);     break;
         case SystemState::PROBLEM:        showProblem();                     break;
         case SystemState::RECOVERED:      matrix_->showCheck();              break;
         case SystemState::DEPARTURES:     showDeparture();                  break;
     }
+}
+
+// The setup code: white `>` marks the start, then the 4 pairs. Before the
+// code is known, the setup pattern.
+void Display::showSetup() {
+    if (state_.setup_code[0] == '\0') {
+        matrix_->showSetup(frame_);
+        return;
+    }
+
+    uint32_t slot = (problem_frame_ / kSetupCodeSlotFrames) % 5;
+    if (slot == 0) {
+        matrix_->showStartMarker();
+        return;
+    }
+    char pair[3] = { state_.setup_code[(slot - 1) * 2], state_.setup_code[(slot - 1) * 2 + 1], '\0' };
+    uint8_t level = displayBrightnessValue(state_.brightness);
+    matrix_->showText(pair, level, level, level);
 }
 
 // `?` yellow, `x` and `!` red; the words take the symbol's colour.

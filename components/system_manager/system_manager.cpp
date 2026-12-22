@@ -133,6 +133,7 @@ void SystemManager::startRuntime() {
 }
 
 void SystemManager::startNormalMode() {
+    memset(setup_code_, 0, sizeof(setup_code_));
     network_state_ = {};
     network_state_.status = NetworkStatus::CONNECTING;
     mode_start_tick_ = xTaskGetTickCount();
@@ -141,8 +142,33 @@ void SystemManager::startNormalMode() {
 }
 
 void SystemManager::handleNetworkState(const NetworkState& network_state) {
+    bool locked_now = network_state.status == NetworkStatus::SETUP_LOCKED &&
+                      network_state_.status != NetworkStatus::SETUP_LOCKED;
     network_state_ = network_state;
+    if (locked_now) {
+        handleSetupLockout();
+    }
     updateScreen(xTaskGetTickCount());
+}
+
+void SystemManager::handleSetupCode(const char* code) {
+    if (network_state_.status != NetworkStatus::SETUP) {
+        return;
+    }
+    memcpy(setup_code_, code, sizeof(setup_code_));
+    setup_code_[kSetupCodeLength] = '\0';
+}
+
+// Setup closed after too many wrong codes: a red `x` for 3 s, then what the
+// box did before setup. Without settings, `!` until the button is pressed.
+void SystemManager::handleSetupLockout() {
+    ESP_LOGW(TAG, "Setup locked out");
+    memset(setup_code_, 0, sizeof(setup_code_));
+    logSetupEnd(eventlog::SetupEndReason::LOCKOUT);
+    display_->playAnimation(DisplayAnimation::LOCKOUT);
+    if (decideBootMode(settings_) == BootMode::NORMAL) {
+        startNormalMode();
+    }
 }
 
 void SystemManager::handleShortPress() {
@@ -191,6 +217,7 @@ void SystemManager::handleForceSetup() {
     // Opening setup is the answer to `!` 53; the setup page explains.
     repeated_crashes_ = false;
     local_problem_code_ = 0;
+    memset(setup_code_, 0, sizeof(setup_code_));
     network_state_ = {};
     network_state_.status = NetworkStatus::SETUP;
     setup_started_tick_ = xTaskGetTickCount();
@@ -248,6 +275,10 @@ void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
         case SystemEventType::SETUP_CONFIG:
             handleSetupConfig(system_event.setup_config);
             break;
+
+        case SystemEventType::SHOW_SETUP_CODE:
+            handleSetupCode(system_event.setup_code);
+            break;
     }
 }
 
@@ -268,6 +299,8 @@ bool SystemManager::saveSetupConfig(const SetupConfig& setup_config) {
     if (wifi_changed) {
         saveStateValue(kStateKeyEverConnected, 0);
     }
+    // New settings: the last setup failure no longer applies.
+    saveStateValue(kStateKeySetupFailure, 0);
 
     settings_ = updated_settings;
     selected_direction_ = settings_.startup_direction;
@@ -381,6 +414,9 @@ DisplayState SystemManager::buildDisplayState() const {
     display_state.problem_word = screen_.word;
     display_state.problem_code = screen_.code;
     display_state.hold_rows = hold_rows_;
+    if (screen_.state == SystemState::SETUP) {
+        memcpy(display_state.setup_code, setup_code_, sizeof(display_state.setup_code));
+    }
     display_state.walk_time_minutes = settings_.walk_time_minutes;
     display_state.brightness = settings_.brightness;
     display_state.rotate_display_180 = settings_.rotate_display_180;

@@ -131,3 +131,27 @@ void test_v7_settings_blob_from_1_0_0_still_loads(void)
     TEST_ASSERT_TRUE(settings.rotate_display_180);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(BootMode::NORMAL), static_cast<int>(decideBootMode(settings)));
 }
+
+void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_network(void)
+{
+    DeviceSettings settings {};
+    strcpy(settings.wifi.ssid, "Home");
+    strcpy(settings.wifi.password, "secret123");
+
+    SetupConfig config {};
+    strcpy(config.wifi.ssid, "Home");
+    applySetupConfig(settings, config);
+    TEST_ASSERT_EQUAL_STRING("secret123", settings.wifi.password);
+
+    // A new password replaces it.
+    strcpy(config.wifi.password, "newpass99");
+    applySetupConfig(settings, config);
+    TEST_ASSERT_EQUAL_STRING("newpass99", settings.wifi.password);
+
+    // Another network with an empty field has no password.
+    SetupConfig other {};
+    strcpy(other.wifi.ssid, "Cafe");
+    applySetupConfig(settings, other);
+    TEST_ASSERT_EQUAL_STRING("Cafe", settings.wifi.ssid);
+    TEST_ASSERT_EQUAL_STRING("", settings.wifi.password);
+}

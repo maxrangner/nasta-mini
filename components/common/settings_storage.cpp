@@ -100,6 +100,21 @@ bool saveDeviceSettings(const DeviceSettings& settings) {
     return true;
 }
 
+bool eraseDeviceSettings() {
+    nvs_handle_t handle = 0;
+    esp_err_t err = nvs_open(kSettingsNamespace, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return false;
+    }
+
+    err = nvs_erase_all(handle);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err == ESP_OK;
+}
+
 bool loadStateValue(const char* key, uint32_t* value) {
     if (key == nullptr || value == nullptr) {
         return false;
