@@ -20,9 +20,13 @@ public:
     void showDepartureMinutes(uint8_t minutes, uint8_t r, uint8_t g, uint8_t b);
     void showDepartureClock(const char* time_str, uint32_t frame, uint8_t r, uint8_t g, uint8_t b);
     void showDepartureUnknown();
-    void showNoDepartures();
-    void showApiError();
-    void showNetworkError();
+    void showSleeping(uint32_t frame);
+    void showQuestion(uint32_t frame);
+    void showCross();
+    void showBang(uint32_t frame);
+    void showCheck();
+    void showText(const char* text, uint8_t r, uint8_t g, uint8_t b);
+    void showHoldFill(uint8_t rows);
     void showDirectionLeft();
     void showDirectionRight();
 
@@ -44,6 +48,7 @@ private:
     void refreshIfDirty();
     void setColor(uint8_t r, uint8_t g, uint8_t b);
     void drawGraphic(const uint8_t* graphic);
+    void drawGraphicShifted(const uint8_t* graphic, int8_t dx, int8_t dy);
     void scrollGraphics(const uint8_t** graphics, uint8_t count, uint32_t frame, uint8_t speed);
     void displayNumber(uint8_t number);
     void displayClock(const char* time_str, uint32_t frame);

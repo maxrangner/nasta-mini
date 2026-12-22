@@ -460,9 +460,6 @@ void NetworkManager::fetchDepartures(TickType_t now) {
 
     // Failures are published at once; the display decides from the data age.
     setProblem(code);
-    if (api_failures_ >= kMaxApiFailures_) {
-        setNetworkStatus(NetworkStatus::API_ERROR);
-    }
     sendNetworkState();
 }
 

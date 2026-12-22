@@ -448,3 +448,98 @@ inline constexpr const uint8_t* kNumbers[] = {
     kNum20, kNum21, kNum22, kNum23, kNum24, kNum25, kNum26, kNum27, kNum28, kNum29, kNum30
 };
 
+
+// ---- Error display (ERROR_DISPLAY.md). First drafts, to tune on the device. ----
+
+inline constexpr uint8_t kBang[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+inline constexpr uint8_t kCheck[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,1,
+    0,0,0,0,0,0,1,0,
+    0,0,0,0,0,1,0,0,
+    1,0,0,0,1,0,0,0,
+    0,1,0,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+// Z z: the z's move one row towards each other, then back.
+inline constexpr uint8_t kSleep1[64] = {
+    1,1,1,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,1,0,0,0,0,0,0,
+    1,1,1,1,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,1,1,1,
+    0,0,0,0,0,0,1,0,
+    0,0,0,0,0,1,1,1
+};
+
+inline constexpr uint8_t kSleep2[64] = {
+    0,0,0,0,0,0,0,0,
+    1,1,1,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,1,0,0,0,1,1,1,
+    1,1,1,1,0,0,1,0,
+    0,0,0,0,0,1,1,1,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+// Start marker before the setup code (white).
+inline constexpr uint8_t kStartMarker[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,1,0,0,0,
+    0,0,0,0,0,1,0,0,
+    0,0,0,0,1,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,1,0,0,0,0,0
+};
+
+// 3x5 font for 2-letter frames and fixed-width 00-99. Each row is 3 bits,
+// the highest bit is the left column.
+struct FontGlyph {
+    char ch;
+    uint8_t rows[5];
+};
+
+inline constexpr FontGlyph kFont3x5[] = {
+    {'0', {0b111, 0b101, 0b101, 0b101, 0b111}},
+    {'1', {0b010, 0b110, 0b010, 0b010, 0b111}},
+    {'2', {0b111, 0b001, 0b111, 0b100, 0b111}},
+    {'3', {0b111, 0b001, 0b111, 0b001, 0b111}},
+    {'4', {0b101, 0b101, 0b111, 0b001, 0b001}},
+    {'5', {0b111, 0b100, 0b111, 0b001, 0b111}},
+    {'6', {0b111, 0b100, 0b111, 0b101, 0b111}},
+    {'7', {0b111, 0b001, 0b001, 0b010, 0b010}},
+    {'8', {0b111, 0b101, 0b111, 0b101, 0b111}},
+    {'9', {0b111, 0b101, 0b111, 0b001, 0b111}},
+    {'F', {0b111, 0b100, 0b110, 0b100, 0b100}},
+    {'I', {0b111, 0b010, 0b010, 0b010, 0b111}},
+    {'L', {0b100, 0b100, 0b100, 0b100, 0b111}},
+    {'N', {0b101, 0b111, 0b111, 0b101, 0b101}},
+    {'O', {0b111, 0b101, 0b101, 0b101, 0b111}},
+    {'S', {0b011, 0b100, 0b010, 0b001, 0b110}},
+    {'W', {0b101, 0b101, 0b111, 0b111, 0b101}},
+};
+
+inline const uint8_t* fontRows(char ch) {
+    for (const FontGlyph& glyph : kFont3x5) {
+        if (glyph.ch == ch) {
+            return glyph.rows;
+        }
+    }
+    return nullptr;
+}

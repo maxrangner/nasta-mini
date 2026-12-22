@@ -54,7 +54,9 @@ add_host_test(nasta_mini_system_manager_host_integration_tests
     SOURCES
         main/system_manager_host_integration_tests_main.cpp
         ../components/system_manager/system_manager.cpp
+        ../components/system_manager/screen_policy.cpp
         ../components/system_manager/test/system_manager_host_integration_test.cpp
+        ../components/event_log/boot_history.cpp
         support/event_log_stub.cpp
     INCLUDE_DIRS
         support
@@ -101,4 +103,17 @@ add_host_test(nasta_mini_connection_policy_unit_tests
         ../components/network_manager
         ../components/event_log
         ../components/common
+)
+
+add_host_test(nasta_mini_screen_unit_tests
+    SOURCES
+        main/screen_unit_tests_main.cpp
+        ../components/system_manager/screen_policy.cpp
+        ../components/system_manager/test/screen_policy_unit_test.cpp
+        ../components/button_driver/test/button_press_unit_test.cpp
+    INCLUDE_DIRS
+        support
+        ../components/common
+        ../components/system_manager
+        ../components/button_driver
 )

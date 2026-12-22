@@ -23,7 +23,6 @@ class NetworkManager {
     static constexpr uint32_t kSetupPortalPollInterval_ = 100;
     static constexpr uint32_t kApiTiming_ = 10000;
     static constexpr uint32_t kWifiInitRetryMs_ = 5000;
-    static constexpr uint8_t kMaxApiFailures_ = 6;
     static constexpr size_t kMaxApiBufferSize_ = 256 * 1024;
     static constexpr size_t kMaxJsonNesting_ = 16;
     static constexpr size_t kMaxApiUrlLength_ = 160;

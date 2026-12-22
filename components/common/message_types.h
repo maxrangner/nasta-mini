@@ -29,9 +29,7 @@ enum class NetworkStatus : uint8_t {
     SETUP_ERROR,
     CONNECTED,
     NO_DEPARTURES,
-    DEPARTURES,
-    API_ERROR,
-    NETWORK_ERROR
+    DEPARTURES
 };
 
 enum class SystemState {
@@ -40,9 +38,25 @@ enum class SystemState {
     CONNECTED,
     SETUP,
     DEPARTURES,
-    NO_DEPARTURES,
-    API_ERROR,
-    NETWORK_ERROR
+    NO_DEPARTURES,      // Z z
+    PROBLEM,            // `?` / `x` / `!`, see ProblemSymbol
+    RECOVERED           // green check, a problem just cleared
+};
+
+// ERROR_DISPLAY.md: `?` temporary (yellow), `x` down (red), `!` open setup (red).
+enum class ProblemSymbol : uint8_t {
+    NONE,
+    QUESTION,
+    CROSS,
+    BANG
+};
+
+// The words after the symbol (`x` adds NO); CODE shows the 2-digit code.
+enum class ProblemWord : uint8_t {
+    NONE,
+    WIFI,
+    SL,
+    CODE
 };
 
 static constexpr uint8_t kMaxDepartureDirections = 2;
@@ -85,8 +99,10 @@ struct NetworkState {
 
 enum class SystemEventType {
     NETWORK_STATE,
-    TOGGLE_DIRECTION,
-    FORCE_SETUP,
+    BUTTON_DOWN,        // the button went down (starts the hold fill)
+    SHORT_PRESS,        // released before 0.5 s
+    BUTTON_CANCEL,      // released between 0.5 and 3 s: nothing happens
+    FORCE_SETUP,        // released after 3 s or more
     SETUP_CONFIG
 };
 
