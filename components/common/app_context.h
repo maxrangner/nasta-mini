@@ -3,7 +3,7 @@
 
 static constexpr UBaseType_t kSystemQueueLength = 10;
 static constexpr UBaseType_t kNetworkQueueLength = 10;
-static constexpr char kFirmwareVersion[] = "1.0.0";
+static constexpr char kFirmwareVersion[] = "1.1.0";
 
 struct Queues {
     QueueHandle_t system_in_queue;
