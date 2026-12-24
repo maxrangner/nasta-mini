@@ -20,8 +20,11 @@ class NetworkManager {
     TaskHandle_t task_network_manager_ = nullptr;
     QueueHandle_t system_in_queue_ = nullptr;
     QueueHandle_t network_in_queue_ = nullptr;
+    QueueHandle_t network_state_box_ = nullptr;
+    QueueHandle_t mode_request_box_ = nullptr;
     WifiInterface wifi_interface_;
     NetworkState network_state_ {};
+    uint32_t mode_id_ = 0;              // the mode request being served
 
     static constexpr uint32_t kUpdateInterval_ = 1000;
     static constexpr uint32_t kSetupPortalPollInterval_ = 100;
@@ -93,7 +96,9 @@ class NetworkManager {
     DeviceSettings applied_settings_ {};
     httpd_handle_t setup_server_ = nullptr;
 
-    void setNetworkStatus(NetworkStatus new_status);
+    void setMode(NetworkMode mode);
+    void setLinkUp(bool up);
+    void checkModeRequest();
     void setProblem(uint8_t code);
     void sendNetworkState();
     bool buildApiUrl();

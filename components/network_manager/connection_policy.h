@@ -56,8 +56,6 @@ enum class WifiTestOutcome : uint8_t {
 };
 WifiTestOutcome wifiTestOutcome(uint8_t reason);
 
-ProblemArea areaForCode(uint8_t code);
-
 // Identifies saved Wi-Fi settings without storing them. Never 0 (0 means
 // "saved but never connected").
 uint32_t settingsHash(const char* ssid, const char* password);

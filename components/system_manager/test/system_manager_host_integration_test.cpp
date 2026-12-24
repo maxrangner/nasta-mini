@@ -8,9 +8,9 @@
 
 static constexpr UBaseType_t kHostQueueCapacity = 10;
 static constexpr size_t kHostQueueItemSize =
-    sizeof(SystemEvent) > sizeof(NetworkCommand)
-        ? sizeof(SystemEvent)
-        : sizeof(NetworkCommand);
+    sizeof(NetworkState) > sizeof(SystemEvent) ? sizeof(NetworkState) : sizeof(SystemEvent);
+static_assert(sizeof(ModeRequest) <= kHostQueueItemSize && sizeof(NetworkCommand) <= kHostQueueItemSize,
+              "the host queue's items are too small");
 
 struct HostQueue {
     UBaseType_t item_size = 0;
@@ -47,8 +47,12 @@ struct SystemManagerHostTestAccess {
         system_manager.updateScreen(xTaskGetTickCount());
     }
 
-    static void retryPendingRequest(SystemManager& system_manager) {
-        system_manager.retryPendingRequest();
+    static void readNetworkState(SystemManager& system_manager) {
+        system_manager.readNetworkState();
+    }
+
+    static uint32_t modeId(const SystemManager& system_manager) {
+        return system_manager.mode_id_;
     }
 
     static void checkSetupTimeout(SystemManager& system_manager) {
@@ -90,14 +94,34 @@ static Queues makeQueues() {
     Queues queues {};
     queues.system_in_queue = xQueueCreate(kSystemQueueLength, sizeof(SystemEvent));
     queues.network_in_queue = xQueueCreate(kNetworkQueueLength, sizeof(NetworkCommand));
+    queues.network_state_box = xQueueCreate(1, sizeof(NetworkState));
+    queues.mode_request_box = xQueueCreate(1, sizeof(ModeRequest));
     return queues;
 }
 
+// As the network task does: the state goes in the mailbox, stamped with the
+// mode request it answers, and SystemManager reads it at its next turn.
 static void sendNetworkState(const NetworkState& network_state) {
-    SystemEvent system_event {};
-    system_event.type = SystemEventType::NETWORK_STATE;
-    system_event.network_state = network_state;
-    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+    NetworkState stamped = network_state;
+    stamped.mode_id = SystemManagerHostTestAccess::modeId(*system_manager);
+    xQueueOverwrite(test_queues.network_state_box, &stamped);
+    SystemManagerHostTestAccess::readNetworkState(*system_manager);
+}
+
+// The mode SystemManager last asked for, if it asked since the last look.
+static bool takeModeRequest(ModeRequest* request) {
+    return xQueueReceive(test_queues.mode_request_box, request, 0) == pdTRUE;
+}
+
+static void assertModeRequested(NetworkMode mode) {
+    ModeRequest request {};
+    TEST_ASSERT_TRUE(takeModeRequest(&request));
+    TEST_ASSERT_EQUAL(mode, request.mode);
+}
+
+static void assertNoModeRequested() {
+    ModeRequest request {};
+    TEST_ASSERT_FALSE(takeModeRequest(&request));
 }
 
 static void sendSystemEvent(SystemEventType type) {
@@ -119,6 +143,8 @@ static void drainNetworkQueue() {
     NetworkCommand command {};
     while (xQueueReceive(test_queues.network_in_queue, &command, 0) == pdTRUE) {
     }
+    ModeRequest request {};
+    takeModeRequest(&request);
 }
 
 static void restartSystemManager() {
@@ -141,6 +167,10 @@ static void deleteQueues(Queues* queues) {
         vQueueDelete(queues->network_in_queue);
         queues->network_in_queue = nullptr;
     }
+    vQueueDelete(queues->network_state_box);
+    queues->network_state_box = nullptr;
+    vQueueDelete(queues->mode_request_box);
+    queues->mode_request_box = nullptr;
 }
 
 void setUp(void)
@@ -186,6 +216,15 @@ BaseType_t xQueueSend(QueueHandle_t queue, const void* item, TickType_t ticks_to
 
     memcpy(queue->items[queue->count], item, queue->item_size);
     queue->count++;
+    return pdTRUE;
+}
+
+BaseType_t xQueueOverwrite(QueueHandle_t queue, const void* item) {
+    if (queue == nullptr || item == nullptr || queue->queue_length != 1) {
+        return pdFALSE;
+    }
+    memcpy(queue->items[0], item, queue->item_size);
+    queue->count = 1;
     return pdTRUE;
 }
 
@@ -307,12 +346,14 @@ void test_system_manager_start_runtime_queues_start_normal_mode_when_loaded_sett
 
     SystemManagerHostTestAccess::startRuntime(*system_manager);
 
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL_INT(
-        static_cast<int>(NetworkCommandType::START_NORMAL_MODE),
-        static_cast<int>(command.type)
-    );
+    // The request is in the mailbox, and a command wakes the network task.
+    ModeRequest command {};
+    TEST_ASSERT_TRUE(takeModeRequest(&command));
+    TEST_ASSERT_EQUAL(NetworkMode::NORMAL, command.mode);
+    TEST_ASSERT_EQUAL_UINT32(1, command.id);
+    NetworkCommand wake {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &wake, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::MODE_REQUEST, wake.type);
     TEST_ASSERT_EQUAL_UINT32(loaded_settings_stub.site.site_id, command.settings.site.site_id);
     TEST_ASSERT_EQUAL_UINT8(loaded_settings_stub.startup_direction, command.settings.startup_direction);
     TEST_ASSERT_EQUAL_UINT8(loaded_settings_stub.walk_time_minutes, command.settings.walk_time_minutes);
@@ -337,12 +378,9 @@ void test_system_manager_start_runtime_queues_start_setup_mode_with_loaded_setti
 
     SystemManagerHostTestAccess::startRuntime(*system_manager);
 
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL_INT(
-        static_cast<int>(NetworkCommandType::START_SETUP_MODE),
-        static_cast<int>(command.type)
-    );
+    ModeRequest command {};
+    TEST_ASSERT_TRUE(takeModeRequest(&command));
+    TEST_ASSERT_EQUAL(NetworkMode::SETUP, command.mode);
     TEST_ASSERT_EQUAL_UINT32(loaded_settings_stub.site.site_id, command.settings.site.site_id);
     TEST_ASSERT_EQUAL_INT(
         static_cast<int>(loaded_settings_stub.site.transport_filter),
@@ -362,7 +400,7 @@ void test_system_manager_start_runtime_queues_start_setup_mode_with_loaded_setti
 void test_system_manager_enters_connecting_state_when_network_reports_connecting(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::CONNECTING;
+    network_state.link_up = false;
 
     sendNetworkState(network_state);
 
@@ -376,7 +414,7 @@ void test_system_manager_enters_connecting_state_when_network_reports_connecting
 void test_system_manager_enters_connected_state_when_network_is_ready_with_no_departures(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::CONNECTED;
+    network_state.link_up = true;
 
     sendNetworkState(network_state);
 
@@ -390,10 +428,9 @@ void test_system_manager_enters_connected_state_when_network_is_ready_with_no_de
 void test_system_manager_shows_question_then_cross_as_data_gets_old(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::DEPARTURES;
+    network_state.link_up = true;
     network_state.has_fetched = true;
     network_state.last_fetch_ok_tick = fake_tick;
-    network_state.problem = ProblemArea::DATA;
     network_state.problem_code = 31;
     network_state.departures.directions[0].count = 1;
     sendNetworkState(network_state);
@@ -413,8 +450,6 @@ void test_system_manager_shows_question_then_cross_as_data_gets_old(void)
 void test_system_manager_short_press_on_a_problem_shows_the_code(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::CONNECTING;
-    network_state.problem = ProblemArea::SETUP_NEEDED;
     network_state.problem_code = 41;
     sendNetworkState(network_state);
     TEST_ASSERT_EQUAL(ProblemSymbol::BANG, currentDisplayState().problem_symbol);
@@ -429,9 +464,7 @@ void test_system_manager_short_press_in_setup_cancels_when_settings_exist(void)
     drainNetworkQueue();
 
     sendSystemEvent(SystemEventType::SHORT_PRESS);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    assertModeRequested(NetworkMode::NORMAL);
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
 }
 
@@ -443,8 +476,7 @@ void test_system_manager_short_press_in_setup_without_settings_does_nothing(void
     drainNetworkQueue();
 
     sendSystemEvent(SystemEventType::SHORT_PRESS);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
 }
 
@@ -499,27 +531,57 @@ void test_system_manager_hold_fill_grows_from_half_a_second(void)
     TEST_ASSERT_EQUAL_UINT8(0, currentDisplayState().hold_rows);
 }
 
-void test_system_manager_retries_a_mode_request_the_queue_refused(void)
+void test_system_manager_mode_request_gets_through_a_full_command_queue(void)
 {
     NetworkCommand filler {};
     while (xQueueSend(test_queues.network_in_queue, &filler, 0) == pdTRUE) {
     }
     SystemManagerHostTestAccess::startRuntime(*system_manager);
-    drainNetworkQueue();
+    assertModeRequested(NetworkMode::NORMAL);
 
-    SystemManagerHostTestAccess::retryPendingRequest(*system_manager);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    // Only the latest request counts.
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    ModeRequest request {};
+    TEST_ASSERT_TRUE(takeModeRequest(&request));
+    TEST_ASSERT_EQUAL(NetworkMode::NORMAL, request.mode);
+    TEST_ASSERT_EQUAL_UINT32(3, request.id);
+    assertNoModeRequested();
+}
 
-    SystemManagerHostTestAccess::retryPendingRequest(*system_manager);
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+void test_system_manager_drops_a_network_state_from_before_the_mode_request(void)
+{
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+
+    // The network task was still in normal mode when setup was asked for:
+    // its state from before must not bring the departures back.
+    NetworkState old_state {};
+    old_state.mode_id = SystemManagerHostTestAccess::modeId(*system_manager);
+    old_state.link_up = true;
+    old_state.has_fetched = true;
+    old_state.departures.directions[0].count = 1;
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    xQueueOverwrite(test_queues.network_state_box, &old_state);
+    SystemManagerHostTestAccess::readNetworkState(*system_manager);
+    TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
+
+    // The answer to the request is taken, and the mailbox keeps only the latest.
+    NetworkState first {};
+    first.mode = NetworkMode::SETUP;
+    first.mode_id = SystemManagerHostTestAccess::modeId(*system_manager);
+    NetworkState latest = first;
+    strcpy(latest.setup_code, "76543210");
+    xQueueOverwrite(test_queues.network_state_box, &first);
+    xQueueOverwrite(test_queues.network_state_box, &latest);
+    SystemManagerHostTestAccess::readNetworkState(*system_manager);
+    TEST_ASSERT_EQUAL_STRING("76543210", currentDisplayState().setup_code);
 }
 
 void test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::NO_DEPARTURES;
+    network_state.link_up = true;
     network_state.has_fetched = true;
 
     sendNetworkState(network_state);
@@ -534,7 +596,7 @@ void test_system_manager_enters_no_departures_state_when_network_is_ready_with_e
 void test_system_manager_enters_departures_state_when_network_has_departures(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::DEPARTURES;
+    network_state.link_up = true;
     network_state.has_fetched = true;
     network_state.departures.directions[0].count = 1;
     memcpy(
@@ -597,13 +659,11 @@ void test_system_manager_setup_times_out_after_10_min_only_with_settings(void)
 
     advanceMs(10 * 60 * 1000 - 100);
     SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
 
     advanceMs(100);
     SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    assertModeRequested(NetworkMode::NORMAL);
 }
 
 void test_system_manager_setup_without_settings_never_times_out(void)
@@ -615,16 +675,16 @@ void test_system_manager_setup_without_settings_never_times_out(void)
 
     advanceMs(24 * 60 * 60 * 1000);
     SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
 }
 
+// The setup network is up: the state carries its code.
 static void sendSetupCode(const char* code) {
-    SystemEvent system_event {};
-    system_event.type = SystemEventType::SHOW_SETUP_CODE;
-    strcpy(system_event.setup_code, code);
-    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+    NetworkState network_state {};
+    network_state.mode = NetworkMode::SETUP;
+    strcpy(network_state.setup_code, code);
+    sendNetworkState(network_state);
 }
 
 void test_system_manager_shows_the_setup_code_only_in_setup(void)
@@ -647,13 +707,11 @@ void test_system_manager_lockout_with_settings_goes_back_to_departures(void)
     drainNetworkQueue();
 
     NetworkState network_state {};
-    network_state.status = NetworkStatus::SETUP_LOCKED;
+    network_state.mode = NetworkMode::SETUP_LOCKED;
     sendNetworkState(network_state);
 
     TEST_ASSERT_EQUAL(DisplayAnimation::LOCKOUT, last_animation);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    assertModeRequested(NetworkMode::NORMAL);
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
 }
 
@@ -665,17 +723,15 @@ void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void)
     drainNetworkQueue();
 
     NetworkState network_state {};
-    network_state.status = NetworkStatus::SETUP_LOCKED;
+    network_state.mode = NetworkMode::SETUP_LOCKED;
     sendNetworkState(network_state);
 
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     DisplayState display_state = currentDisplayState();
     TEST_ASSERT_EQUAL(ProblemSymbol::BANG, display_state.problem_symbol);
 
     sendSystemEvent(SystemEventType::FORCE_SETUP);
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_SETUP_MODE, command.type);
+    assertModeRequested(NetworkMode::SETUP);
 }
 
 static SystemEvent makeSaveEvent(uint32_t request_id) {
@@ -702,14 +758,13 @@ void test_system_manager_save_answers_the_page_then_leaves_setup(void)
     TEST_ASSERT_TRUE(command.ok);
 
     // Setup stays open a moment so the page can show "saved".
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     advanceMs(1900);
     SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     advanceMs(100);
     SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    assertModeRequested(NetworkMode::NORMAL);
 }
 
 void test_system_manager_failed_save_is_reported_to_the_page(void)
@@ -725,7 +780,7 @@ void test_system_manager_failed_save_is_reported_to_the_page(void)
     TEST_ASSERT_FALSE(command.ok);
     advanceMs(5000);
     SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
 }
 
 void test_system_manager_display_preview_rolls_back_unless_saved(void)
@@ -755,8 +810,7 @@ void test_system_manager_holding_the_button_in_setup_keeps_the_code(void)
     drainNetworkQueue();
 
     sendSystemEvent(SystemEventType::FORCE_SETUP);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    assertNoModeRequested();
     TEST_ASSERT_EQUAL_STRING("01234567", currentDisplayState().setup_code);
 }
 
@@ -771,9 +825,7 @@ void test_system_manager_failed_save_clears_when_setup_is_cancelled(void)
 
     // A short press still cancels setup, and `x` 52 goes with it.
     sendSystemEvent(SystemEventType::SHORT_PRESS);
-    NetworkCommand command {};
-    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
-    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    assertModeRequested(NetworkMode::NORMAL);
     DisplayState display_state = currentDisplayState();
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, display_state.system_state);
     TEST_ASSERT_EQUAL_UINT8(0, display_state.problem_code);

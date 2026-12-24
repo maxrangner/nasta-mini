@@ -34,7 +34,9 @@ static uint32_t elapsedMs(TickType_t now, TickType_t since) {
 
 void NetworkManager::startSetupMode() {
     // Already running. After SETUP_ERROR a new button press tries again.
-    if (mode_ == Mode::SETUP && network_state_.status != NetworkStatus::SETUP_ERROR) {
+    if (mode_ == Mode::SETUP && network_state_.mode != NetworkMode::SETUP_ERROR) {
+        // The request still gets its answer (the same setup network and code).
+        sendNetworkState();
         return;
     }
     mode_ = Mode::SETUP;
@@ -49,7 +51,8 @@ void NetworkManager::startSetupMode() {
 
     network_state_.departures = {};
     setProblem(0);
-    setNetworkStatus(NetworkStatus::SETUP);
+    setMode(NetworkMode::SETUP);
+    setLinkUp(false);
     sendNetworkState();
 
     if (!wifi_ready_) {
@@ -67,19 +70,14 @@ void NetworkManager::startSetupMode() {
     if (err == ESP_OK) err = wifi_interface_.start();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Starting setup network failed: %s", esp_err_to_name(err));
-        setNetworkStatus(NetworkStatus::SETUP_ERROR);
+        setMode(NetworkMode::SETUP_ERROR);
         sendNetworkState();
         return;
     }
 
-    // The code goes to the display only (RAM, never logged).
-    SystemEvent event {};
-    event.type = SystemEventType::SHOW_SETUP_CODE;
-    memcpy(event.setup_code, setup_code_, sizeof(event.setup_code));
-    if (xQueueSend(system_in_queue_, &event, pdMS_TO_TICKS(100)) != pdTRUE) {
-        ESP_LOGW(TAG, "Failed to queue the setup code");
-    }
-    memset(&event, 0, sizeof(event));
+    // The code goes to the display with the state (RAM only, never logged).
+    memcpy(network_state_.setup_code, setup_code_, sizeof(network_state_.setup_code));
+    sendNetworkState();
 
     // A first list of networks, ready when the page opens.
     setupjobs::State* jobs = setupjobs::lock();
@@ -110,6 +108,7 @@ void NetworkManager::makeSetupSecrets() {
 
 void NetworkManager::clearSetupSecrets() {
     memset(setup_code_, 0, sizeof(setup_code_));
+    memset(network_state_.setup_code, 0, sizeof(network_state_.setup_code));
     memset(setup_token_, 0, sizeof(setup_token_));
 }
 
@@ -132,7 +131,7 @@ void NetworkManager::handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, T
         case WifiLinkEvent::LINK_AP_ACTIVE: {
             PortalContext context { system_in_queue_, network_in_queue_, setup_token_ };
             if (!startSetupPortal(&setup_server_, context, applied_settings_)) {
-                setNetworkStatus(NetworkStatus::SETUP_ERROR);
+                setMode(NetworkMode::SETUP_ERROR);
                 sendNetworkState();
             }
             break;
@@ -205,7 +204,7 @@ void NetworkManager::processSetup(TickType_t now) {
         clearSetupSecrets();
         phone_joined_ = false;
         mode_ = Mode::NONE;   // a new button press starts a new setup
-        setNetworkStatus(NetworkStatus::SETUP_LOCKED);
+        setMode(NetworkMode::SETUP_LOCKED);
         sendNetworkState();
         return;
     }

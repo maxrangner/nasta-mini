@@ -17,8 +17,7 @@ enum class WifiLinkEvent {
 
 enum class NetworkCommandType {
     WIFI_LINK_EVENT,
-    START_NORMAL_MODE,
-    START_SETUP_MODE,
+    MODE_REQUEST,           // a new request is in the mode mailbox; this only wakes the network task
     FACTORY_RESET,          // from the setup page; done by the network task
     SAVE_RESULT             // SystemManager saved (or failed to save) settings
 };
@@ -27,19 +26,24 @@ struct NetworkCommand {
     NetworkCommandType type = NetworkCommandType::WIFI_LINK_EVENT;
     WifiLinkEvent wifi_link_event = WifiLinkEvent::LINK_DISCONNECTED;
     uint8_t wifi_reason = 0;
-    DeviceSettings settings {};
     uint32_t request_id = 0;    // SAVE_RESULT: the page's save request
     bool ok = false;            // SAVE_RESULT
 };
 
-enum class NetworkStatus : uint8_t {
-    CONNECTING,
+// What the network side is doing.
+enum class NetworkMode : uint8_t {
+    NORMAL,
     SETUP,
-    SETUP_ERROR,
-    SETUP_LOCKED,           // setup closed after too many wrong codes
-    CONNECTED,
-    NO_DEPARTURES,
-    DEPARTURES
+    SETUP_ERROR,            // the setup network couldn't start
+    SETUP_LOCKED            // setup closed after too many wrong codes
+};
+
+// SystemManager asks for a mode. The request sits in a one-slot mailbox
+// (xQueueOverwrite): the latest one always gets through, whatever is queued.
+struct ModeRequest {
+    uint32_t id = 0;                            // counts up; the network state names the request it answers
+    NetworkMode mode = NetworkMode::NORMAL;     // NORMAL or SETUP
+    DeviceSettings settings {};
 };
 
 enum class SystemState {
@@ -91,46 +95,39 @@ struct Departures {
     DirectionDepartures directions[kMaxDepartureDirections];
 };
 
-// Which layer has a problem; the display shows the lowest one.
-enum class ProblemArea : uint8_t {
-    NONE,
-    WIFI,           // `?`/`x` + WI FI
-    DATA,           // internet or SL: `?`/`x` + SL
-    SETUP_NEEDED,   // `!`: settings or repeated faults, the setup page explains
-    DEVICE          // `x` + code: internal failure
-};
-
-struct NetworkState {
-    NetworkStatus status = NetworkStatus::CONNECTING;
-    Departures departures {};
-    ProblemArea problem = ProblemArea::NONE;
-    uint8_t problem_code = 0;           // ERROR_DISPLAY.md codes, 0 = none
-    bool has_fetched = false;           // a fetch has worked since boot
-    uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() of the last good fetch
-    uint8_t consecutive_ok = 0;         // good fetches in a row (saturates)
-};
-
-enum class SystemEventType {
-    NETWORK_STATE,
-    BUTTON_DOWN,        // the button went down (starts the hold fill)
-    SHORT_PRESS,        // released before 0.5 s
-    BUTTON_CANCEL,      // released between 0.5 and 3 s: nothing happens
-    FORCE_SETUP,        // released after 3 s or more
-    SETUP_CONFIG,
-    SHOW_SETUP_CODE,    // the setup network's code, shown on the display
-    PREVIEW_DISPLAY,    // setup page: try brightness and rotation (rolled back on cancel)
-    SETUP_PROGRESS      // the setup page is in use: restart the setup timeout
-};
-
 static constexpr size_t kSetupCodeLength = 8;
 // Wrong setup codes before the setup network closes (one count per button press).
 static constexpr uint8_t kMaxWrongSetupCodes = 3;
 
+// The network side's state. It sits in a one-slot mailbox (xQueueOverwrite):
+// SystemManager always finds the latest one, and it can never be full.
+struct NetworkState {
+    uint32_t mode_id = 0;               // the ModeRequest this state answers
+    NetworkMode mode = NetworkMode::NORMAL;
+    bool link_up = false;               // Wi-Fi is connected and has an address
+    uint8_t problem_code = 0;           // ERROR_DISPLAY.md codes, 0 = none
+    bool has_fetched = false;           // a fetch has worked since the mode started
+    uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() of the last good fetch
+    uint8_t consecutive_ok = 0;         // good fetches in a row (saturates)
+    Departures departures {};
+    char setup_code[kSetupCodeLength + 1] = {};   // setup: the code to show. RAM only, never logged
+};
+
+// Things that happen: the button and the setup page. Small on purpose; state
+// doesn't travel here.
+enum class SystemEventType {
+    BUTTON_DOWN,        // the button went down (starts the hold fill)
+    SHORT_PRESS,        // released before 0.5 s
+    BUTTON_CANCEL,      // released between 0.5 and 3 s: nothing happens
+    FORCE_SETUP,        // released after 3 s or more
+    SETUP_CONFIG,       // the setup page saved: settings to store
+    PREVIEW_DISPLAY,    // setup page: try brightness and rotation (rolled back on cancel)
+    SETUP_PROGRESS      // the setup page is in use: restart the setup timeout
+};
+
 struct SystemEvent {
-    SystemEventType type = SystemEventType::NETWORK_STATE;
-    NetworkState network_state {};
-    SetupConfig setup_config {};
-    char setup_code[kSetupCodeLength + 1] = {};   // RAM only, never logged
+    SystemEventType type = SystemEventType::BUTTON_DOWN;
+    DeviceSettings setup_config {};                 // SETUP_CONFIG: what the page sent
     uint32_t request_id = 0;                        // SETUP_CONFIG: answered with SAVE_RESULT
     DisplayBrightness preview_brightness = kDefaultDisplayBrightness;
     bool preview_rotate_180 = false;

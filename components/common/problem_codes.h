@@ -23,4 +23,29 @@ static constexpr uint8_t kCodeOutOfMemory = 51;
 static constexpr uint8_t kCodeStorageFailure = 52;
 static constexpr uint8_t kCodeRepeatedRestarts = 53;
 
+// Which layer a code belongs to; the display shows the lowest one.
+enum class ProblemArea : uint8_t {
+    NONE,
+    WIFI,           // `?`/`x` + WI FI
+    DATA,           // internet or SL: `?`/`x` + SL
+    SETUP_NEEDED,   // `!`: settings or repeated faults, the setup page explains
+    DEVICE          // `x` + code: internal failure
+};
+
+inline ProblemArea areaForCode(uint8_t code) {
+    if (code == 0) {
+        return ProblemArea::NONE;
+    }
+    if (code < 20) {
+        return ProblemArea::WIFI;
+    }
+    if (code < 40) {
+        return ProblemArea::DATA;
+    }
+    if (code < 50 || code == kCodeRepeatedRestarts) {
+        return ProblemArea::SETUP_NEEDED;
+    }
+    return ProblemArea::DEVICE;
+}
+
 }  // namespace policy

@@ -17,16 +17,6 @@
 
 static const char *TAG = "network manager";
 
-static bool hasAnyDepartures(const Departures& departures) {
-    for (uint8_t i = 0; i < kMaxDepartureDirections; i++) {
-        if (departures.directions[i].count > 0) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 static bool reached(TickType_t now, TickType_t at) {
     return static_cast<int32_t>(now - at) >= 0;
 }
@@ -42,16 +32,25 @@ static uint32_t nowMs(TickType_t now) {
 NetworkManager::NetworkManager(Queues* queues)
     : system_in_queue_(queues->system_in_queue),
       network_in_queue_(queues->network_in_queue),
+      network_state_box_(queues->network_state_box),
+      mode_request_box_(queues->mode_request_box),
       wifi_interface_(queues->network_in_queue) {
 }
 
-void NetworkManager::setNetworkStatus(NetworkStatus new_status) {
-    if (network_state_.status == new_status) {
+void NetworkManager::setMode(NetworkMode mode) {
+    if (network_state_.mode == mode) {
         return;
     }
+    network_state_.mode = mode;
+    ESP_LOGI(TAG, "Mode -> %d", static_cast<int>(mode));
+}
 
-    network_state_.status = new_status;
-    ESP_LOGI(TAG, "Status -> %d", static_cast<int>(network_state_.status));
+void NetworkManager::setLinkUp(bool up) {
+    if (network_state_.link_up == up) {
+        return;
+    }
+    network_state_.link_up = up;
+    ESP_LOGI(TAG, "Link -> %s", up ? "up" : "down");
 }
 
 void NetworkManager::setProblem(uint8_t code) {
@@ -60,24 +59,42 @@ void NetworkManager::setProblem(uint8_t code) {
     }
 
     network_state_.problem_code = code;
-    network_state_.problem = policy::areaForCode(code);
     ESP_LOGI(TAG, "Problem -> %u", code);
 
     // The setup page explains the last setup-related failure.
-    if (network_state_.problem == ProblemArea::SETUP_NEEDED) {
+    if (policy::areaForCode(code) == policy::ProblemArea::SETUP_NEEDED) {
         saveStateValue(kStateKeySetupFailure, code);
     }
 }
 
+// The state goes in a one-slot mailbox: SystemManager always finds the
+// latest one, and it can't be full.
 void NetworkManager::sendNetworkState() {
-    SystemEvent event {};
-    event.type = SystemEventType::NETWORK_STATE;
-    event.network_state = network_state_;
-    if (xQueueSend(system_in_queue_, &event, 0) != pdTRUE) {
-        ESP_LOGW(TAG, "Failed to queue system event: %d", static_cast<int>(event.type));
-        eventlog::QueueFullPayload payload { 1 };
-        eventLogRecordPayload(eventlog::RecordType::QUEUE_FULL, payload);
+    network_state_.mode_id = mode_id_;
+    xQueueOverwrite(network_state_box_, &network_state_);
+}
+
+// SystemManager's latest mode request, if there is a new one.
+void NetworkManager::checkModeRequest() {
+    static ModeRequest request;     // network task only; static to spare the stack
+    if (xQueueReceive(mode_request_box_, &request, 0) != pdTRUE) {
+        return;
     }
+    mode_id_ = request.id;
+
+    if (request.mode == NetworkMode::SETUP) {
+        ESP_LOGI(TAG, "Request - setup mode");
+        applied_settings_ = request.settings;
+        startSetupMode();
+    }
+    else {
+        ESP_LOGI(TAG, "Request - normal mode");
+        cancelSetupJobs();
+        setupjobs::reset();
+        clearSetupSecrets();
+        startNormalMode(request.settings);
+    }
+    memset(static_cast<void*>(&request), 0, sizeof(request));
 }
 
 bool NetworkManager::buildApiUrl() {
@@ -167,7 +184,8 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     http_.close();
     next_fetch_ = xTaskGetTickCount();
 
-    setNetworkStatus(NetworkStatus::CONNECTING);
+    setMode(NetworkMode::NORMAL);
+    setLinkUp(false);
     sendNetworkState();
 
     if (wifi_ready_) {
@@ -222,13 +240,13 @@ void NetworkManager::publishConnection(TickType_t now) {
             saveStateValue(kStateKeyEverConnected, settings_hash_);
         }
         // Wi-Fi works, so Wi-Fi and Wi-Fi settings problems are over.
-        if (network_state_.problem == ProblemArea::WIFI ||
+        if (policy::areaForCode(network_state_.problem_code) == policy::ProblemArea::WIFI ||
             network_state_.problem_code == policy::kCodePasswordRejected ||
             network_state_.problem_code == policy::kCodeNetworkNeverFound) {
             setProblem(0);
         }
         fetch_now_ = true;
-        setNetworkStatus(NetworkStatus::CONNECTED);
+        setLinkUp(true);
         sendNetworkState();
         connection_.takeChanged();
         return;
@@ -248,7 +266,7 @@ void NetworkManager::publishConnection(TickType_t now) {
         if (code != 0) {
             setProblem(code);
         }
-        setNetworkStatus(NetworkStatus::CONNECTING);
+        setLinkUp(false);
     }
     sendNetworkState();
 }
@@ -354,7 +372,7 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         if (network_state_.consecutive_ok < 0xFF) {
             network_state_.consecutive_ok++;
         }
-        if (network_state_.problem != ProblemArea::WIFI) {
+        if (policy::areaForCode(network_state_.problem_code) != policy::ProblemArea::WIFI) {
             setProblem(0);
         }
 
@@ -364,9 +382,6 @@ void NetworkManager::fetchDepartures(TickType_t now) {
             esp_ota_mark_app_valid_cancel_rollback();
         }
 
-        setNetworkStatus(hasAnyDepartures(latest_departures)
-            ? NetworkStatus::DEPARTURES
-            : NetworkStatus::NO_DEPARTURES);
         sendNetworkState();
         return;
     }
@@ -452,18 +467,8 @@ void NetworkManager::networkTask(void* pvParameters) {
                     self->handleWifiEvent(command.wifi_link_event, command.wifi_reason, now);
                     break;
 
-                case NetworkCommandType::START_SETUP_MODE:
-                    ESP_LOGI(TAG, "Command - START_SETUP_MODE");
-                    self->applied_settings_ = command.settings;
-                    self->startSetupMode();
-                    break;
-
-                case NetworkCommandType::START_NORMAL_MODE:
-                    ESP_LOGI(TAG, "Command - START_NORMAL_MODE");
-                    self->cancelSetupJobs();
-                    setupjobs::reset();
-                    self->clearSetupSecrets();
-                    self->startNormalMode(command.settings);
+                case NetworkCommandType::MODE_REQUEST:
+                    // Only a wake-up: the request itself is read below.
                     break;
 
                 case NetworkCommandType::SAVE_RESULT:
@@ -479,6 +484,7 @@ void NetworkManager::networkTask(void* pvParameters) {
             }
         }
 
+        self->checkModeRequest();
         pollSetupPortal();
         TickType_t now = xTaskGetTickCount();
         self->ensureWifi(now);

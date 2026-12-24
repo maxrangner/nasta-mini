@@ -61,7 +61,7 @@ void test_setup_api_form_values(void) {
 }
 
 void test_setup_api_parses_the_settings_form(void) {
-    SetupConfig config {};
+    DeviceSettings config {};
     TEST_ASSERT_TRUE(parseSetupForm(kValidForm, &config));
     TEST_ASSERT_EQUAL_STRING("Home Wi-Fi", config.wifi.ssid);
     TEST_ASSERT_EQUAL_STRING("p@ss word", config.wifi.password);
@@ -121,7 +121,7 @@ void test_setup_api_form_fuzz(void) {
             snprintf(body, sizeof(body), "%s&%s", kValidForm, body + length / 2);
         }
 
-        SetupConfig config {};
+        DeviceSettings config {};
         parseSetupForm(body, &config);
         TEST_ASSERT_TRUE(strlen(config.wifi.ssid) < sizeof(config.wifi.ssid));
         TEST_ASSERT_TRUE(strlen(config.wifi.password) < sizeof(config.wifi.password));

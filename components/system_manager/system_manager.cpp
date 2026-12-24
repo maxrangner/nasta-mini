@@ -23,6 +23,8 @@ static void logSetupEnd(eventlog::SetupEndReason reason) {
 SystemManager::SystemManager(Queues* queues, Display* display)
     : system_in_queue_(queues->system_in_queue),
       network_in_queue_(queues->network_in_queue),
+      network_state_box_(queues->network_state_box),
+      mode_request_box_(queues->mode_request_box),
       display_(display) {
 }
 
@@ -120,11 +122,9 @@ void SystemManager::startRuntime() {
     display_->playAnimation(DisplayAnimation::BOOT);
 
     if (boot_mode == BootMode::SETUP) {
-        network_state_ = {};
-        network_state_.status = NetworkStatus::SETUP;
         setup_started_tick_ = xTaskGetTickCount();
         eventLogRecord(eventlog::RecordType::SETUP_START);
-        sendModeRequest(NetworkCommandType::START_SETUP_MODE);
+        requestMode(NetworkMode::SETUP);
     }
     else {
         startNormalMode();
@@ -134,19 +134,47 @@ void SystemManager::startRuntime() {
 
 void SystemManager::startNormalMode() {
     local_problem_code_ = 0;
-    memset(setup_code_, 0, sizeof(setup_code_));
     preview_active_ = false;
     leave_setup_pending_ = false;
-    network_state_ = {};
-    network_state_.status = NetworkStatus::CONNECTING;
     mode_start_tick_ = xTaskGetTickCount();
     screen_machine_.reset();
-    sendModeRequest(NetworkCommandType::START_NORMAL_MODE);
+    requestMode(NetworkMode::NORMAL);
+}
+
+// Asks the network side for a mode. The request sits in a one-slot mailbox,
+// so it always gets through; the command only wakes the network task (if its
+// queue is full, it finds the request at its next turn anyway).
+void SystemManager::requestMode(NetworkMode mode) {
+    ModeRequest request {};
+    request.id = ++mode_id_;
+    request.mode = mode;
+    request.settings = settings_;
+    xQueueOverwrite(mode_request_box_, &request);
+
+    NetworkCommand wake {};
+    wake.type = NetworkCommandType::MODE_REQUEST;
+    (void)xQueueSend(network_in_queue_, &wake, 0);
+
+    // Until the network side answers, this is what it is doing.
+    network_state_ = {};
+    network_state_.mode_id = mode_id_;
+    network_state_.mode = mode;
+}
+
+// The network side's latest state. One from before the last mode request is
+// out of date (the answer to the request is on its way) and is dropped.
+void SystemManager::readNetworkState() {
+    NetworkState network_state {};
+    if (xQueueReceive(network_state_box_, &network_state, 0) != pdTRUE ||
+        network_state.mode_id != mode_id_) {
+        return;
+    }
+    handleNetworkState(network_state);
 }
 
 void SystemManager::handleNetworkState(const NetworkState& network_state) {
-    bool locked_now = network_state.status == NetworkStatus::SETUP_LOCKED &&
-                      network_state_.status != NetworkStatus::SETUP_LOCKED;
+    bool locked_now = network_state.mode == NetworkMode::SETUP_LOCKED &&
+                      network_state_.mode != NetworkMode::SETUP_LOCKED;
     network_state_ = network_state;
     if (locked_now) {
         handleSetupLockout();
@@ -154,19 +182,10 @@ void SystemManager::handleNetworkState(const NetworkState& network_state) {
     updateScreen(xTaskGetTickCount());
 }
 
-void SystemManager::handleSetupCode(const char* code) {
-    if (network_state_.status != NetworkStatus::SETUP) {
-        return;
-    }
-    memcpy(setup_code_, code, sizeof(setup_code_));
-    setup_code_[kSetupCodeLength] = '\0';
-}
-
 // Setup closed after too many wrong codes: a red `x` for 3 s, then what the
 // box did before setup. Without settings, `!` until the button is pressed.
 void SystemManager::handleSetupLockout() {
     ESP_LOGW(TAG, "Setup locked out");
-    memset(setup_code_, 0, sizeof(setup_code_));
     logSetupEnd(eventlog::SetupEndReason::LOCKOUT);
     display_->playAnimation(DisplayAnimation::LOCKOUT);
     if (decideBootMode(settings_) == BootMode::NORMAL) {
@@ -177,8 +196,8 @@ void SystemManager::handleSetupLockout() {
 void SystemManager::handleShortPress() {
     // In setup, a short press cancels it, but only when there are settings to
     // go back to; without them setup stays open until it's finished.
-    bool in_setup = network_state_.status == NetworkStatus::SETUP ||
-                    network_state_.status == NetworkStatus::SETUP_ERROR;
+    bool in_setup = network_state_.mode == NetworkMode::SETUP ||
+                    network_state_.mode == NetworkMode::SETUP_ERROR;
     if (in_setup && decideBootMode(settings_) == BootMode::NORMAL) {
         ESP_LOGI(TAG, "Button cancelled setup");
         logSetupEnd(eventlog::SetupEndReason::CANCELLED);
@@ -219,7 +238,7 @@ void SystemManager::handleToggleDirection() {
 
 void SystemManager::handleForceSetup() {
     // Setup is already open: starting it again would hide the code.
-    if (network_state_.status == NetworkStatus::SETUP) {
+    if (network_state_.mode == NetworkMode::SETUP) {
         ESP_LOGI(TAG, "Button held, setup already open");
         updateScreen(xTaskGetTickCount());
         return;
@@ -232,18 +251,15 @@ void SystemManager::handleForceSetup() {
     local_problem_code_ = 0;
     preview_active_ = false;
     leave_setup_pending_ = false;
-    memset(setup_code_, 0, sizeof(setup_code_));
-    network_state_ = {};
-    network_state_.status = NetworkStatus::SETUP;
     setup_started_tick_ = xTaskGetTickCount();
     eventLogRecord(eventlog::RecordType::SETUP_START);
     screen_machine_.reset();
-    sendModeRequest(NetworkCommandType::START_SETUP_MODE);
+    requestMode(NetworkMode::SETUP);
     display_->playAnimation(DisplayAnimation::NONE);
     updateScreen(xTaskGetTickCount());
 }
 
-void SystemManager::handleSetupConfig(const SetupConfig& setup_config, uint32_t request_id) {
+void SystemManager::handleSetupConfig(const DeviceSettings& setup_config, uint32_t request_id) {
     bool saved = isValidSetupConfig(setup_config) && saveSetupConfig(setup_config);
     sendSaveResult(request_id, saved);
 
@@ -288,10 +304,6 @@ void SystemManager::checkLeaveSetup(TickType_t now) {
 
 void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
     switch (system_event.type) {
-        case SystemEventType::NETWORK_STATE:
-            handleNetworkState(system_event.network_state);
-            break;
-
         case SystemEventType::BUTTON_DOWN:
             button_down_ = true;
             button_down_tick_ = xTaskGetTickCount();
@@ -315,13 +327,9 @@ void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
             handleSetupConfig(system_event.setup_config, system_event.request_id);
             break;
 
-        case SystemEventType::SHOW_SETUP_CODE:
-            handleSetupCode(system_event.setup_code);
-            break;
-
         case SystemEventType::PREVIEW_DISPLAY:
             // Only while setup is open; leaving setup without saving rolls back.
-            if (network_state_.status == NetworkStatus::SETUP) {
+            if (network_state_.mode == NetworkMode::SETUP) {
                 preview_active_ = true;
                 preview_brightness_ = system_event.preview_brightness;
                 preview_rotate_180_ = system_event.preview_rotate_180;
@@ -334,7 +342,7 @@ void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
     }
 }
 
-bool SystemManager::saveSetupConfig(const SetupConfig& setup_config) {
+bool SystemManager::saveSetupConfig(const DeviceSettings& setup_config) {
     DeviceSettings updated_settings = settings_;
     applySetupConfig(updated_settings, setup_config);
 
@@ -360,37 +368,10 @@ bool SystemManager::saveSetupConfig(const SetupConfig& setup_config) {
     return true;
 }
 
-bool SystemManager::requestMode(NetworkCommandType command_type) {
-    NetworkCommand command {};
-    command.type = command_type;
-
-    if (command_type == NetworkCommandType::START_NORMAL_MODE ||
-        command_type == NetworkCommandType::START_SETUP_MODE) {
-        command.settings = settings_;
-    }
-
-    if (xQueueSend(
-        network_in_queue_,
-        &command,
-        pdMS_TO_TICKS(kControlQueueSendTimeoutMs)
-    ) == pdTRUE) {
-        return true;
-    }
-
-    ESP_LOGW(TAG, "Failed to queue network command: %d", static_cast<int>(command.type));
-    return false;
-}
-
-// A full queue never leaves the box stuck: the request is retried.
-void SystemManager::sendModeRequest(NetworkCommandType command_type) {
-    command_pending_ = !requestMode(command_type);
-    pending_command_ = command_type;
-}
-
 // Setup closes by itself after 10 min, but only when the box has settings
 // to go back to. Without settings it stays open until it's finished.
 void SystemManager::checkSetupTimeout(TickType_t now) {
-    if (network_state_.status != NetworkStatus::SETUP ||
+    if (network_state_.mode != NetworkMode::SETUP ||
         decideBootMode(settings_) != BootMode::NORMAL ||
         ticksToMs(now - setup_started_tick_) < kSetupTimeoutMs_) {
         return;
@@ -399,12 +380,6 @@ void SystemManager::checkSetupTimeout(TickType_t now) {
     logSetupEnd(eventlog::SetupEndReason::TIMEOUT);
     startNormalMode();
     updateScreen(now);
-}
-
-void SystemManager::retryPendingRequest() {
-    if (command_pending_) {
-        sendModeRequest(pending_command_);
-    }
 }
 
 bool SystemManager::hasSelectedDeparture() const {
@@ -423,8 +398,8 @@ void SystemManager::updateScreen(TickType_t now) {
     }
 
     screen::Inputs in;
-    in.status = network_state_.status;
-    in.problem = network_state_.problem;
+    in.mode = network_state_.mode;
+    in.link_up = network_state_.link_up;
     in.problem_code = network_state_.problem_code;
     in.has_fetched = network_state_.has_fetched;
     in.data_age_ms = ticksToMs(now - (network_state_.has_fetched ? network_state_.last_fetch_ok_tick
@@ -467,7 +442,7 @@ DisplayState SystemManager::buildDisplayState() const {
     display_state.problem_code = screen_.code;
     display_state.hold_rows = hold_rows_;
     if (screen_.state == SystemState::SETUP) {
-        memcpy(display_state.setup_code, setup_code_, sizeof(display_state.setup_code));
+        memcpy(display_state.setup_code, network_state_.setup_code, sizeof(display_state.setup_code));
     }
     display_state.walk_time_minutes = settings_.walk_time_minutes;
     display_state.brightness = preview_active_ ? preview_brightness_ : settings_.brightness;
@@ -502,8 +477,9 @@ void SystemManager::systemTask(void* pvParameters) {
             self->handleSystemEvent(system_event);
         }
 
+        self->readNetworkState();
+
         // Time alone changes the screen (data gets old, `?` becomes `x`).
-        self->retryPendingRequest();
         self->checkLeaveSetup(xTaskGetTickCount());
         self->checkSetupTimeout(xTaskGetTickCount());
         self->updateScreen(xTaskGetTickCount());

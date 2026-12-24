@@ -22,10 +22,13 @@ class SystemManager {
     TaskHandle_t task_system_manager_ = nullptr;
     QueueHandle_t system_in_queue_ = nullptr;
     QueueHandle_t network_in_queue_ = nullptr;
+    QueueHandle_t network_state_box_ = nullptr;
+    QueueHandle_t mode_request_box_ = nullptr;
     Display* display_ = nullptr;
     button_t main_button_ {};
     DeviceSettings settings_ {};
     NetworkState network_state_ {};
+    uint32_t mode_id_ = 0;              // the last mode request; older network states are dropped
     uint8_t selected_direction_ = 1;
 
     // Error display (ERROR_DISPLAY.md).
@@ -36,7 +39,6 @@ class SystemManager {
     uint8_t local_problem_code_ = 0;    // 52 when saving settings failed
 
     TickType_t setup_started_tick_ = 0;
-    char setup_code_[kSetupCodeLength + 1] = {};   // RAM only, never logged
     bool leave_setup_pending_ = false;
     TickType_t leave_setup_tick_ = 0;
     // Brightness and rotation tried on the setup page (rolled back unless saved).
@@ -49,10 +51,6 @@ class SystemManager {
     TickType_t button_down_tick_ = 0;
     uint8_t hold_rows_ = 0;
 
-    // A mode request the full queue refused; retried every loop.
-    bool command_pending_ = false;
-    NetworkCommandType pending_command_ = NetworkCommandType::START_NORMAL_MODE;
-
     friend struct SystemManagerHostTestAccess;
 public:
     SystemManager(Queues* queues, Display* display);
@@ -62,22 +60,20 @@ private:
     static void handleButtonCallback(button_event_t event, uint8_t gpio_num, void* user_data);
     void startRuntime();
     void handleSystemEvent(const SystemEvent& system_event);
+    void readNetworkState();
     void handleNetworkState(const NetworkState& network_state);
-    void handleSetupCode(const char* code);
     void handleSetupLockout();
     void handleShortPress();
     void handleToggleDirection();
     void handleForceSetup();
     void startNormalMode();
-    void sendModeRequest(NetworkCommandType command_type);
-    void retryPendingRequest();
+    void requestMode(NetworkMode mode);
     void checkSetupTimeout(TickType_t now);
     void updateScreen(TickType_t now);
-    void handleSetupConfig(const SetupConfig& setup_config, uint32_t request_id);
+    void handleSetupConfig(const DeviceSettings& setup_config, uint32_t request_id);
     void sendSaveResult(uint32_t request_id, bool ok);
     void checkLeaveSetup(TickType_t now);
-    bool saveSetupConfig(const SetupConfig& setup_config);
-    bool requestMode(NetworkCommandType command_type);
+    bool saveSetupConfig(const DeviceSettings& setup_config);
     void setScreen(const screen::Screen& new_screen);
     bool hasSelectedDeparture() const;
     DisplayState buildDisplayState() const;

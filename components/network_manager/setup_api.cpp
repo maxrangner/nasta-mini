@@ -114,12 +114,12 @@ static bool parseNumber(const char* text, unsigned long max, unsigned long* out)
     return true;
 }
 
-bool parseSetupForm(const char* body, SetupConfig* out) {
+bool parseSetupForm(const char* body, DeviceSettings* out) {
     if (body == nullptr || out == nullptr) {
         return false;
     }
 
-    SetupConfig config {};
+    DeviceSettings config {};
     char site_id[16] = {};
     char direction[4] = {};
     char walk_time[4] = {};

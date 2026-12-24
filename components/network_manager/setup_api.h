@@ -26,7 +26,7 @@ bool isAllowedOrigin(const char* origin);
 bool formValue(const char* body, const char* key, char* out, size_t out_len);
 
 // The settings form. False if anything is missing or out of range.
-bool parseSetupForm(const char* body, SetupConfig* out);
+bool parseSetupForm(const char* body, DeviceSettings* out);
 
 // value escaped for a JSON string. False if it doesn't fit.
 bool jsonEscape(const char* value, char* out, size_t out_len);

@@ -62,7 +62,7 @@ void test_decideBootMode_returns_normal_when_settings_are_valid(void)
 void test_applySetupConfig_copies_walk_time_minutes(void)
 {
     DeviceSettings settings {};
-    SetupConfig config {};
+    DeviceSettings config {};
     config.wifi.ssid[0] = 'A';
     config.site.site_id = 1;
     config.startup_direction = 2;
@@ -82,7 +82,7 @@ void test_applySetupConfig_copies_walk_time_minutes(void)
 void test_applySetupConfig_copies_arrow_flip_setting(void)
 {
     DeviceSettings settings {};
-    SetupConfig config {};
+    DeviceSettings config {};
     config.wifi.ssid[0] = 'A';
     config.site.site_id = 1;
     config.flip_direction_arrows = true;
@@ -168,7 +168,7 @@ void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_netwo
     strcpy(settings.wifi.ssid, "Home");
     strcpy(settings.wifi.password, "secret123");
 
-    SetupConfig config {};
+    DeviceSettings config {};
     strcpy(config.wifi.ssid, "Home");
     applySetupConfig(settings, config);
     TEST_ASSERT_EQUAL_STRING("secret123", settings.wifi.password);
@@ -179,7 +179,7 @@ void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_netwo
     TEST_ASSERT_EQUAL_STRING("newpass99", settings.wifi.password);
 
     // Another network with an empty field has no password.
-    SetupConfig other {};
+    DeviceSettings other {};
     strcpy(other.wifi.ssid, "Cafe");
     applySetupConfig(settings, other);
     TEST_ASSERT_EQUAL_STRING("Cafe", settings.wifi.ssid);

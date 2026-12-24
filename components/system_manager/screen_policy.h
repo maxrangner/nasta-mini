@@ -14,9 +14,9 @@ static constexpr uint8_t kRecoveryFetches = 2;               // good fetches in 
 static constexpr uint32_t kRepeatedCrashShowMs = 60 * 60 * 1000;  // `!` 53 clears after this much uptime
 
 struct Inputs {
-    NetworkStatus status = NetworkStatus::CONNECTING;
-    ProblemArea problem = ProblemArea::NONE;
-    uint8_t problem_code = 0;
+    NetworkMode mode = NetworkMode::NORMAL;
+    bool link_up = false;           // Wi-Fi is connected
+    uint8_t problem_code = 0;       // its range says which layer (problem_codes.h)
     bool has_fetched = false;
     uint32_t data_age_ms = 0;       // since the last good fetch, or since normal mode started
     uint8_t consecutive_ok = 0;

@@ -28,20 +28,22 @@ Screen decide(const Inputs& in) {
     if (in.local_problem_code != 0) {
         return problemScreen(ProblemSymbol::CROSS, ProblemWord::CODE, in.local_problem_code);
     }
-    if (in.status == NetworkStatus::SETUP) {
+    if (in.mode == NetworkMode::SETUP) {
         return stateScreen(SystemState::SETUP);
     }
-    if (in.status == NetworkStatus::SETUP_ERROR) {
+    if (in.mode == NetworkMode::SETUP_ERROR) {
         return problemScreen(ProblemSymbol::CROSS, ProblemWord::NONE, 0);
     }
     // Setup closed after wrong codes on a box without settings: open setup
     // again with the button.
-    if (in.status == NetworkStatus::SETUP_LOCKED) {
+    if (in.mode == NetworkMode::SETUP_LOCKED) {
         return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, 0);
     }
 
+    policy::ProblemArea area = policy::areaForCode(in.problem_code);
+
     // `!`: go to setup. Wins over everything else.
-    if (in.problem == ProblemArea::SETUP_NEEDED) {
+    if (area == policy::ProblemArea::SETUP_NEEDED) {
         return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, in.problem_code);
     }
     if (in.repeated_crashes) {
@@ -49,7 +51,7 @@ Screen decide(const Inputs& in) {
     }
 
     // Internal failure: `x` and the code, no word.
-    if (in.problem == ProblemArea::DEVICE) {
+    if (area == policy::ProblemArea::DEVICE) {
         return problemScreen(ProblemSymbol::CROSS, ProblemWord::CODE, in.problem_code);
     }
 
@@ -59,13 +61,12 @@ Screen decide(const Inputs& in) {
         }
         // No data yet since start: spinner, or the "connected" mark while
         // the first fetch runs (as before).
-        return stateScreen(in.status == NetworkStatus::CONNECTED ? SystemState::CONNECTED
-                                                                 : SystemState::CONNECTING);
+        return stateScreen(in.link_up ? SystemState::CONNECTED : SystemState::CONNECTING);
     }
 
     // Stale data: the lowest layer with a problem is named.
-    bool wifi = in.problem == ProblemArea::WIFI ||
-                (in.problem == ProblemArea::NONE && in.status == NetworkStatus::CONNECTING);
+    bool wifi = area == policy::ProblemArea::WIFI ||
+                (area == policy::ProblemArea::NONE && !in.link_up);
     ProblemWord word = wifi ? ProblemWord::WIFI : ProblemWord::SL;
     ProblemSymbol symbol = in.data_age_ms >= kDownMs ? ProblemSymbol::CROSS : ProblemSymbol::QUESTION;
     return problemScreen(symbol, word, in.problem_code);
@@ -86,7 +87,7 @@ Screen ScreenMachine::update(const Inputs& in, uint32_t now_ms) {
     if (screen.state == SystemState::PROBLEM) {
         // Between a reconnect and the next fetch there's no known cause;
         // keep naming the one shown instead of flipping the word.
-        if (problem_shown_ && in.problem == ProblemArea::NONE && in.local_problem_code == 0 &&
+        if (problem_shown_ && in.problem_code == 0 && in.local_problem_code == 0 &&
             !in.repeated_crashes && last_problem_.symbol == screen.symbol) {
             screen = last_problem_;
         }

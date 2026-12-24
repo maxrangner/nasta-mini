@@ -5,7 +5,7 @@ using namespace screen;
 
 static Inputs freshDepartures(void) {
     Inputs in;
-    in.status = NetworkStatus::DEPARTURES;
+    in.link_up = true;
     in.has_fetched = true;
     in.data_age_ms = 1000;
     in.consecutive_ok = 5;
@@ -28,7 +28,6 @@ void test_screen_fresh_data_shows_the_departure_or_z(void) {
 
 void test_screen_number_goes_after_30_s_and_question_becomes_cross_at_10_min(void) {
     Inputs in = freshDepartures();
-    in.problem = ProblemArea::DATA;
     in.problem_code = 22;
 
     in.data_age_ms = kFreshDataMs - 1;
@@ -47,8 +46,7 @@ void test_screen_number_goes_after_30_s_and_question_becomes_cross_at_10_min(voi
 
 void test_screen_wifi_problem_names_wifi_not_sl(void) {
     Inputs in = freshDepartures();
-    in.status = NetworkStatus::CONNECTING;
-    in.problem = ProblemArea::WIFI;
+    in.link_up = false;
     in.problem_code = 12;
     in.data_age_ms = 60000;
     assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::WIFI);
@@ -56,13 +54,13 @@ void test_screen_wifi_problem_names_wifi_not_sl(void) {
 
 void test_screen_no_data_since_start_spins_then_counts_from_start(void) {
     Inputs in;
-    in.status = NetworkStatus::CONNECTING;
+    in.link_up = false;
     in.data_age_ms = 5000;
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, decide(in).state);
-    in.status = NetworkStatus::CONNECTED;
+    in.link_up = true;
     TEST_ASSERT_EQUAL(SystemState::CONNECTED, decide(in).state);
 
-    in.status = NetworkStatus::CONNECTING;
+    in.link_up = false;
     in.data_age_ms = kFreshDataMs;
     assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::WIFI);
     in.data_age_ms = kDownMs;
@@ -72,14 +70,12 @@ void test_screen_no_data_since_start_spins_then_counts_from_start(void) {
 void test_screen_priority_bang_then_cross_then_question(void) {
     Inputs in = freshDepartures();
     in.data_age_ms = 60000;
-    in.problem = ProblemArea::DATA;
+    in.problem_code = 31;
     assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::SL);
 
-    in.problem = ProblemArea::DEVICE;
     in.problem_code = 51;
     assertProblem(decide(in), ProblemSymbol::CROSS, ProblemWord::CODE);
 
-    in.problem = ProblemArea::SETUP_NEEDED;
     in.problem_code = 43;
     Screen screen = decide(in);
     assertProblem(screen, ProblemSymbol::BANG, ProblemWord::NONE);
@@ -95,7 +91,7 @@ void test_screen_priority_bang_then_cross_then_question(void) {
 
 void test_screen_setup_and_save_failure(void) {
     Inputs in;
-    in.status = NetworkStatus::SETUP;
+    in.mode = NetworkMode::SETUP;
     TEST_ASSERT_EQUAL(SystemState::SETUP, decide(in).state);
     in.local_problem_code = 52;
     Screen screen = decide(in);
@@ -106,13 +102,13 @@ void test_screen_setup_and_save_failure(void) {
 void test_screen_needs_two_good_fetches_then_shows_the_check(void) {
     ScreenMachine machine;
     Inputs in = freshDepartures();
-    in.problem = ProblemArea::DATA;
+    in.problem_code = 31;
     in.data_age_ms = 40000;
     in.consecutive_ok = 0;
     assertProblem(machine.update(in, 100000), ProblemSymbol::QUESTION, ProblemWord::SL);
 
     // One good fetch: data is fresh, but the problem screen stays.
-    in.problem = ProblemArea::NONE;
+    in.problem_code = 0;
     in.data_age_ms = 0;
     in.consecutive_ok = 1;
     assertProblem(machine.update(in, 101000), ProblemSymbol::QUESTION, ProblemWord::SL);
@@ -126,21 +122,20 @@ void test_screen_needs_two_good_fetches_then_shows_the_check(void) {
 void test_screen_keeps_the_word_between_reconnect_and_fetch(void) {
     ScreenMachine machine;
     Inputs in = freshDepartures();
-    in.status = NetworkStatus::CONNECTING;
-    in.problem = ProblemArea::WIFI;
+    in.link_up = false;
+    in.problem_code = 12;
     in.data_age_ms = 40000;
     assertProblem(machine.update(in, 0), ProblemSymbol::QUESTION, ProblemWord::WIFI);
 
     // Wi-Fi is back, nothing fetched yet: still WI FI, not SL.
-    in.status = NetworkStatus::CONNECTED;
-    in.problem = ProblemArea::NONE;
+    in.link_up = true;
+    in.problem_code = 0;
     assertProblem(machine.update(in, 1000), ProblemSymbol::QUESTION, ProblemWord::WIFI);
 }
 
 void test_screen_no_check_without_a_problem_shown(void) {
     ScreenMachine machine;
     Inputs in;
-    in.status = NetworkStatus::CONNECTING;
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, machine.update(in, 0).state);
     in = freshDepartures();
     in.consecutive_ok = 1;

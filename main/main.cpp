@@ -19,6 +19,8 @@ extern "C" void app_main(void)
     static Queues queues = {
         .system_in_queue = xQueueCreate(kSystemQueueLength, sizeof(SystemEvent)),
         .network_in_queue = xQueueCreate(kNetworkQueueLength, sizeof(NetworkCommand)),
+        .network_state_box = xQueueCreate(1, sizeof(NetworkState)),
+        .mode_request_box = xQueueCreate(1, sizeof(ModeRequest)),
     };
 
     static Display display;

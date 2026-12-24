@@ -11,7 +11,8 @@ void test_system_manager_short_press_in_setup_without_settings_does_nothing(void
 void test_system_manager_repeated_crashes_show_bang_until_setup_opens(void);
 void test_system_manager_failed_save_shows_cross_52(void);
 void test_system_manager_hold_fill_grows_from_half_a_second(void);
-void test_system_manager_retries_a_mode_request_the_queue_refused(void);
+void test_system_manager_mode_request_gets_through_a_full_command_queue(void);
+void test_system_manager_drops_a_network_state_from_before_the_mode_request(void);
 void test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures(void);
 void test_system_manager_enters_departures_state_when_network_has_departures(void);
 void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(void);
@@ -42,7 +43,8 @@ int main(void)
     RUN_TEST(test_system_manager_repeated_crashes_show_bang_until_setup_opens);
     RUN_TEST(test_system_manager_failed_save_shows_cross_52);
     RUN_TEST(test_system_manager_hold_fill_grows_from_half_a_second);
-    RUN_TEST(test_system_manager_retries_a_mode_request_the_queue_refused);
+    RUN_TEST(test_system_manager_mode_request_gets_through_a_full_command_queue);
+    RUN_TEST(test_system_manager_drops_a_network_state_from_before_the_mode_request);
     RUN_TEST(test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures);
     RUN_TEST(test_system_manager_enters_departures_state_when_network_has_departures);
     RUN_TEST(test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off);

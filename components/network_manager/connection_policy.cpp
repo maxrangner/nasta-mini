@@ -158,22 +158,6 @@ bool isStopRejectedStatus(int http_status) {
     return http_status == 400 || http_status == 404;
 }
 
-ProblemArea areaForCode(uint8_t code) {
-    if (code == 0) {
-        return ProblemArea::NONE;
-    }
-    if (code < 20) {
-        return ProblemArea::WIFI;
-    }
-    if (code < 40) {
-        return ProblemArea::DATA;
-    }
-    if (code < 50 || code == kCodeRepeatedRestarts) {
-        return ProblemArea::SETUP_NEEDED;
-    }
-    return ProblemArea::DEVICE;
-}
-
 uint32_t settingsHash(const char* ssid, const char* password) {
     // FNV-1a over "ssid\0password".
     uint32_t hash = 2166136261u;

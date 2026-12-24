@@ -64,16 +64,6 @@ struct SettingsBlobV7 {
 };
 static_assert(sizeof(SettingsBlobV7) == kSettingsBlobV7Size, "the v7 settings blob layout changed");
 
-struct SetupConfig {
-    WifiSettings wifi {};
-    SiteSettings site {};
-    uint8_t startup_direction = 1;
-    uint8_t walk_time_minutes = 0;
-    DisplayBrightness brightness = kDefaultDisplayBrightness;
-    bool flip_direction_arrows = false;
-    bool rotate_display_180 = false;
-};
-
 inline bool isValidDisplayBrightness(DisplayBrightness brightness) {
     return brightness == DisplayBrightness::LOW ||
            brightness == DisplayBrightness::HIGH;
@@ -85,7 +75,8 @@ inline uint8_t displayBrightnessValue(DisplayBrightness brightness) {
         : kDisplayBrightnessHighValue;
 }
 
-inline bool isValidSetupConfig(const SetupConfig& config) {
+// What the setup page sends must name a network and a stop.
+inline bool isValidSetupConfig(const DeviceSettings& config) {
     if (config.wifi.ssid[0] == '\0') {
         return false;
     }
@@ -109,21 +100,15 @@ inline bool isValidSetupConfig(const SetupConfig& config) {
 // The setup page never gets the saved Wi-Fi password back, so an empty
 // password field means "keep the saved one" for the same network. For a
 // different network an empty field means it has no password.
-inline void applySetupConfig(DeviceSettings& settings, const SetupConfig& config) {
+inline void applySetupConfig(DeviceSettings& settings, const DeviceSettings& config) {
     bool same_network = strncmp(settings.wifi.ssid, config.wifi.ssid, sizeof(settings.wifi.ssid)) == 0;
     bool keep_password = config.wifi.password[0] == '\0' && same_network;
     WifiSettings old_wifi = settings.wifi;
-    settings.wifi = config.wifi;
+    settings = config;
     if (keep_password) {
         memcpy(settings.wifi.password, old_wifi.password, sizeof(settings.wifi.password));
     }
-    settings.site = config.site;
-    settings.startup_direction = config.startup_direction;
     settings.setup.needs_setup = false;
-    settings.walk_time_minutes = config.walk_time_minutes;
-    settings.brightness = config.brightness;
-    settings.flip_direction_arrows = config.flip_direction_arrows;
-    settings.rotate_display_180 = config.rotate_display_180;
 }
 
 // Values out of range (a damaged or half-written save) go back to defaults.
