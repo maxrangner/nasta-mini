@@ -450,3 +450,42 @@ void test_describeRecord_gzip_off(void)
     TEST_ASSERT_EQUAL_STRING("compressed replies off until restart: length or CRC didn't match (10108 bytes)", text);
     TEST_ASSERT_EQUAL_STRING("bad compressed data", fetchErrorName(static_cast<uint8_t>(FetchError::BAD_GZIP)));
 }
+
+void test_describeRecord_countdown_against_sl(void)
+{
+    CountdownDiffPayload diff {};
+    diff.direction = 2;
+    diff.at_stop = 1;
+    diff.line = 19;
+    diff.seconds_left = 187;
+    diff.minutes_apart = 3;
+    memcpy(diff.sl_text, "Nu", 3);
+    Record record {};
+    makeRecord(&record, RecordType::COUNTDOWN_DIFF, &diff, sizeof(diff));
+    TEST_ASSERT_EQUAL_UINT(20, sizeof(diff));
+
+    char text[200];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING(
+        "countdown +3 min from SL: direction 2 line 19 (at the stop), 187 s left, SL said \"Nu\"", text);
+
+    // SL's text fills its field: still cut off cleanly.
+    memcpy(diff.sl_text, "0123456789", 10);
+    diff.minutes_apart = -2;
+    diff.at_stop = 0;
+    makeRecord(&record, RecordType::COUNTDOWN_DIFF, &diff, sizeof(diff));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING(
+        "countdown -2 min from SL: direction 2 line 19, 187 s left, SL said \"0123456789\"", text);
+
+    CountdownTallyPayload tally { 180, 540, 470, 66, 3, 1 };
+    makeRecord(&record, RecordType::COUNTDOWN_TALLY, &tally, sizeof(tally));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING(
+        "countdown against SL, last hour: 180 replies, 540 compared, 470 same, "
+        "66 one lower, 3 one higher, 1 two or more apart", text);
+    TEST_ASSERT_EQUAL_STRING("countdown-diff", recordTypeName(RecordType::COUNTDOWN_DIFF));
+    TEST_ASSERT_EQUAL_STRING("countdown-tally", recordTypeName(RecordType::COUNTDOWN_TALLY));
+    TEST_ASSERT_EQUAL_STRING("empty list while a train is still to come",
+                             fetchErrorName(static_cast<uint8_t>(FetchError::EMPTY_LIST)));
+}

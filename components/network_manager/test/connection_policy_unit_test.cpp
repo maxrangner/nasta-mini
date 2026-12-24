@@ -54,6 +54,7 @@ void test_fetch_problem_codes(void)
     TEST_ASSERT_EQUAL_UINT8(kCodeSlServerError, fetchProblemCode(FetchError::HTTP_STATUS, 503, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_JSON, 200, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_GZIP, 200, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::EMPTY_LIST, 200, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlTooLarge, fetchProblemCode(FetchError::TOO_LARGE, 200, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeOutOfMemory, fetchProblemCode(FetchError::NO_BUFFER, 0, false));
     TEST_ASSERT_TRUE(isStopRejectedStatus(404));

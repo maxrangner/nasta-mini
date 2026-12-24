@@ -120,6 +120,7 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
         case FetchError::EMPTY:
         case FetchError::BAD_JSON:
         case FetchError::BAD_GZIP:
+        case FetchError::EMPTY_LIST:
             return kCodeSlBadData;
         case FetchError::NONE:
             break;

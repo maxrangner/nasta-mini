@@ -7,7 +7,7 @@
 // (ERROR_DISPLAY.md). Pure logic so it can be host-tested.
 namespace screen {
 
-static constexpr uint32_t kFreshDataMs = 30 * 1000;          // a number shows only while data is this fresh
+static constexpr uint32_t kFreshDataMs = 60 * 1000;          // the countdown shows only while the last reply is this fresh
 static constexpr uint32_t kDownMs = 10 * 60 * 1000;          // `?` becomes `x` after this
 static constexpr uint32_t kRecoveredMs = 1000;               // green check
 static constexpr uint8_t kRecoveryFetches = 2;               // good fetches in a row before leaving a problem

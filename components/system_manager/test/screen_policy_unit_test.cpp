@@ -26,7 +26,7 @@ void test_screen_fresh_data_shows_the_departure_or_z(void) {
     TEST_ASSERT_EQUAL(SystemState::NO_DEPARTURES, decide(in).state);
 }
 
-void test_screen_number_goes_after_30_s_and_question_becomes_cross_at_10_min(void) {
+void test_screen_number_goes_after_60_s_and_question_becomes_cross_at_10_min(void) {
     Inputs in = freshDepartures();
     in.problem_code = 22;
 
@@ -48,7 +48,7 @@ void test_screen_wifi_problem_names_wifi_not_sl(void) {
     Inputs in = freshDepartures();
     in.link_up = false;
     in.problem_code = 12;
-    in.data_age_ms = 60000;
+    in.data_age_ms = 90000;
     assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::WIFI);
 }
 
@@ -69,7 +69,7 @@ void test_screen_no_data_since_start_spins_then_counts_from_start(void) {
 
 void test_screen_priority_bang_then_cross_then_question(void) {
     Inputs in = freshDepartures();
-    in.data_age_ms = 60000;
+    in.data_age_ms = 90000;
     in.problem_code = 31;
     assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::SL);
 
@@ -103,7 +103,7 @@ void test_screen_needs_two_good_fetches_then_shows_the_check(void) {
     ScreenMachine machine;
     Inputs in = freshDepartures();
     in.problem_code = 31;
-    in.data_age_ms = 40000;
+    in.data_age_ms = 70000;
     in.consecutive_ok = 0;
     assertProblem(machine.update(in, 100000), ProblemSymbol::QUESTION, ProblemWord::SL);
 
@@ -124,7 +124,7 @@ void test_screen_keeps_the_word_between_reconnect_and_fetch(void) {
     Inputs in = freshDepartures();
     in.link_up = false;
     in.problem_code = 12;
-    in.data_age_ms = 40000;
+    in.data_age_ms = 70000;
     assertProblem(machine.update(in, 0), ProblemSymbol::QUESTION, ProblemWord::WIFI);
 
     // Wi-Fi is back, nothing fetched yet: still WI FI, not SL.

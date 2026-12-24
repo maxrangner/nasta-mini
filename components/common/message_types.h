@@ -78,11 +78,11 @@ static constexpr uint8_t kMaxDeparturesPerDirection = 3;
 
 struct Departure {
     char destination[50];
-    char display[10];           // SL's own text: "5 min", "Nu", "00:12"
+    char display[10];           // SL's own text ("5 min", "Nu", "00:12"); only compared with the device's count
     uint8_t direction_code;
     uint16_t id;                // the line
-    char expected[20];          // SL's expected time, Swedish local: "2026-12-24T23:39:39"
-    uint64_t journey_id;        // the same vehicle run keeps it between replies
+    uint32_t expected_s;        // SL's expected time, Unix seconds (UTC): what the device counts down to
+    uint64_t journey_id;        // with the line: the same vehicle run in the next reply
     bool at_stop;               // SL's state is ATSTOP
 };
 
@@ -107,7 +107,8 @@ struct NetworkState {
     bool link_up = false;               // Wi-Fi is connected and has an address
     uint8_t problem_code = 0;           // ERROR_DISPLAY.md codes, 0 = none
     bool has_fetched = false;           // a fetch has worked since the mode started
-    uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() of the last good fetch
+    uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() when the last good reply arrived
+    uint32_t sl_time_s = 0;             // SL's clock at that moment (Unix seconds, UTC)
     uint8_t consecutive_ok = 0;         // good fetches in a row (saturates)
     Departures departures {};
     char setup_code[kSetupCodeLength + 1] = {};   // setup: the code to show. RAM only, never logged

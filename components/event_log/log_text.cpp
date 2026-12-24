@@ -2,31 +2,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "sl_time.h"
 
 namespace eventlog {
-
-static int64_t daysFromCivil(int year, unsigned month, unsigned day) {
-    // Howard Hinnant's days_from_civil: days since 1970-01-01.
-    year -= month <= 2 ? 1 : 0;
-    const int era = (year >= 0 ? year : year - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(year - era * 400);
-    const unsigned doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
-}
-
-// The reverse (civil_from_days, same source): a date from days since 1970-01-01.
-static void civilFromDays(int64_t days, int* year, unsigned* month, unsigned* day) {
-    days += 719468;
-    const int64_t era = (days >= 0 ? days : days - 146096) / 146097;
-    const unsigned doe = static_cast<unsigned>(days - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    *day = doy - (153 * mp + 2) / 5 + 1;
-    *month = mp < 10 ? mp + 3 : mp - 9;
-    *year = static_cast<int>(yoe + era * 400 + (*month <= 2 ? 1 : 0));
-}
 
 bool parseHttpDate(const char* text, uint32_t* epoch_s) {
     if (text == nullptr || epoch_s == nullptr) {
@@ -66,7 +44,7 @@ bool parseHttpDate(const char* text, uint32_t* epoch_s) {
         return false;
     }
 
-    int64_t days = daysFromCivil(year, static_cast<unsigned>(month), static_cast<unsigned>(day));
+    int64_t days = sl::daysFromCivil(year, static_cast<unsigned>(month), static_cast<unsigned>(day));
     int64_t seconds = days * 86400 + hour * 3600 + minute * 60 + second;
     if (seconds < 0 || seconds > 0xFFFFFFFFLL) {
         return false;
@@ -139,6 +117,8 @@ const char* recordTypeName(RecordType type) {
         case RecordType::WIFI_LOST_IP: return "wifi-lost-ip";
         case RecordType::SL_CONNECTION: return "sl-connection";
         case RecordType::GZIP_OFF: return "gzip-off";
+        case RecordType::COUNTDOWN_DIFF: return "countdown-diff";
+        case RecordType::COUNTDOWN_TALLY: return "countdown-tally";
     }
     return "unknown";
 }
@@ -201,6 +181,7 @@ const char* fetchErrorName(uint8_t error) {
         case FetchError::EMPTY: return "empty";
         case FetchError::BAD_JSON: return "bad data";
         case FetchError::BAD_GZIP: return "bad compressed data";
+        case FetchError::EMPTY_LIST: return "empty list while a train is still to come";
     }
     return "unknown";
 }
@@ -403,6 +384,27 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
             }
             break;
         }
+        case RecordType::COUNTDOWN_DIFF: {
+            CountdownDiffPayload p {};
+            if (readPayload(record, &p)) {
+                char sl_text[sizeof(p.sl_text) + 1] = {};
+                memcpy(sl_text, p.sl_text, sizeof(p.sl_text));
+                snprintf(out, out_len, "countdown %+d min from SL: direction %u line %u%s, %ld s left, SL said \"%s\"",
+                         p.minutes_apart, p.direction, p.line, p.at_stop ? " (at the stop)" : "",
+                         static_cast<long>(p.seconds_left), sl_text);
+            }
+            break;
+        }
+        case RecordType::COUNTDOWN_TALLY: {
+            CountdownTallyPayload p {};
+            if (readPayload(record, &p)) {
+                snprintf(out, out_len,
+                         "countdown against SL, last hour: %u replies, %u compared, %u same, "
+                         "%u one lower, %u one higher, %u two or more apart",
+                         p.replies, p.compared, p.same, p.device_lower, p.device_higher, p.far_apart);
+            }
+            break;
+        }
         case RecordType::GZIP_OFF: {
             GzipOffPayload p {};
             static const char* const kReasons[] = {
@@ -452,7 +454,7 @@ void formatRecordLine(const Record& record, ClockAnchor* clock, char* out, size_
         int year = 0;
         unsigned month = 0;
         unsigned day = 0;
-        civilFromDays(days, &year, &month, &day);
+        sl::civilFromDays(days, &year, &month, &day);
         n += snprintf(out + n, out_len - n, "%04d-%02u-%02u %02u:%02u:%02u UTC  ", year, month, day,
                       static_cast<unsigned>(seconds / 3600), static_cast<unsigned>(seconds / 60 % 60),
                       static_cast<unsigned>(seconds % 60));

@@ -17,6 +17,9 @@ class DepartureParser {
 public:
     // transport_filter: only this kind of traffic, UNKNOWN for all.
     void reset(TransportMode transport_filter);
+    // SL's clock when it made the reply (the Date header). Needed before the
+    // body: the departure times are local and are turned into UTC with it.
+    void setReplyTime(uint32_t utc_s) { reply_s_ = utc_s; }
     // False when the JSON is broken. After the departures list has ended the
     // rest of the reply is ignored.
     bool feed(const char* data, size_t length);
@@ -48,7 +51,9 @@ private:
     bool has_display_ = false;
     bool has_line_id_ = false;
     bool has_transport_ = false;
-    bool expected_state_ = false;
+    bool has_time_ = false;
+    bool running_ = false;      // SL's state is EXPECTED or ATSTOP
+    uint32_t reply_s_ = 0;
     TransportMode transport_ = TransportMode::UNKNOWN;
 };
 

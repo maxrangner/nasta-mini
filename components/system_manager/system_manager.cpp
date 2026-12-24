@@ -175,11 +175,87 @@ void SystemManager::readNetworkState() {
 void SystemManager::handleNetworkState(const NetworkState& network_state) {
     bool locked_now = network_state.mode == NetworkMode::SETUP_LOCKED &&
                       network_state_.mode != NetworkMode::SETUP_LOCKED;
+    bool new_reply = network_state.has_fetched &&
+                     (!network_state_.has_fetched ||
+                      network_state.last_fetch_ok_tick != network_state_.last_fetch_ok_tick);
+
+    // A time that only moved a few seconds later keeps the time already shown.
+    static Departures shown;    // system task only; static to spare the stack
+    shown = network_state_.departures;
     network_state_ = network_state;
+    countdown::holdSmallDelays(shown, &network_state_.departures);
+
+    if (new_reply) {
+        compareWithSl();
+    }
     if (locked_now) {
         handleSetupLockout();
     }
     updateScreen(xTaskGetTickCount());
+}
+
+// SL's clock now: its clock when the last reply arrived, plus the time since.
+uint32_t SystemManager::slNow(TickType_t now) const {
+    return network_state_.sl_time_s + ticksToMs(now - network_state_.last_fetch_ok_tick) / 1000;
+}
+
+// Each reply carries SL's own text for every departure. The device's number
+// is checked against it: two minutes or more apart is noted at once (once per
+// train and difference), the rest is counted and noted once an hour.
+void SystemManager::compareWithSl() {
+    if (tally_.replies < UINT16_MAX) {
+        tally_.replies++;
+    }
+
+    for (uint8_t d = 0; d < kMaxDepartureDirections; d++) {
+        const DirectionDepartures& direction = network_state_.departures.directions[d];
+        for (uint8_t i = 0; i < direction.count; i++) {
+            const Departure& departure = direction.departures[i];
+            int apart = 0;
+            if (!countdown::differenceFromSl(departure, network_state_.sl_time_s, &apart)) {
+                continue;
+            }
+            if (tally_.compared < UINT16_MAX) {
+                tally_.compared++;
+                if (apart == 0) tally_.same++;
+                else if (apart == -1) tally_.device_lower++;
+                else if (apart == 1) tally_.device_higher++;
+                else tally_.far_apart++;
+            }
+            if (apart > -2 && apart < 2) {
+                continue;
+            }
+
+            RecordedDiff& recorded = recorded_diffs_[d][i];
+            if (recorded.journey_id == departure.journey_id && recorded.line == departure.id &&
+                recorded.minutes_apart == apart) {
+                continue;
+            }
+            recorded.journey_id = departure.journey_id;
+            recorded.line = departure.id;
+            recorded.minutes_apart = static_cast<int16_t>(apart);
+
+            eventlog::CountdownDiffPayload payload {};
+            payload.direction = departure.direction_code;
+            payload.at_stop = departure.at_stop ? 1 : 0;
+            payload.line = departure.id;
+            payload.seconds_left = countdown::secondsLeft(departure, network_state_.sl_time_s);
+            payload.minutes_apart = static_cast<int16_t>(apart);
+            memcpy(payload.sl_text, departure.display, sizeof(payload.sl_text));
+            eventLogRecordPayload(eventlog::RecordType::COUNTDOWN_DIFF, payload);
+        }
+    }
+}
+
+void SystemManager::recordTally(TickType_t now) {
+    if (ticksToMs(now - tally_started_tick_) < kTallyIntervalMs_) {
+        return;
+    }
+    if (tally_.compared > 0) {
+        eventLogRecordPayload(eventlog::RecordType::COUNTDOWN_TALLY, tally_);
+    }
+    tally_ = {};
+    tally_started_tick_ = now;
 }
 
 // Setup closed after too many wrong codes: a red `x` for 3 s, then what the
@@ -452,13 +528,14 @@ DisplayState SystemManager::buildDisplayState() const {
         return display_state;
     }
 
+    // The number is counted here, from the departure's time and SL's clock.
     const DirectionDepartures& active_departures =
         network_state_.departures.directions[selected_direction_ - 1];
-    memcpy(
-        display_state.departure_text,
-        active_departures.departures[0].display,
-        sizeof(display_state.departure_text)
-    );
+    uint32_t now_s = slNow(xTaskGetTickCount());
+    const Departure* departure = countdown::current(active_departures, network_state_.sl_time_s, now_s);
+    if (departure != nullptr) {
+        countdown::formatText(*departure, now_s, display_state.departure_text, sizeof(display_state.departure_text));
+    }
     return display_state;
 }
 
@@ -482,6 +559,7 @@ void SystemManager::systemTask(void* pvParameters) {
         // Time alone changes the screen (data gets old, `?` becomes `x`).
         self->checkLeaveSetup(xTaskGetTickCount());
         self->checkSetupTimeout(xTaskGetTickCount());
+        self->recordTally(xTaskGetTickCount());
         self->updateScreen(xTaskGetTickCount());
 
         self->display_->setState(self->buildDisplayState());

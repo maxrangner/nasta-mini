@@ -1,7 +1,7 @@
 #include "unity.h"
 
 void test_screen_fresh_data_shows_the_departure_or_z(void);
-void test_screen_number_goes_after_30_s_and_question_becomes_cross_at_10_min(void);
+void test_screen_number_goes_after_60_s_and_question_becomes_cross_at_10_min(void);
 void test_screen_wifi_problem_names_wifi_not_sl(void);
 void test_screen_no_data_since_start_spins_then_counts_from_start(void);
 void test_screen_priority_bang_then_cross_then_question(void);
@@ -24,7 +24,7 @@ int main(void)
     UNITY_BEGIN();
 
     RUN_TEST(test_screen_fresh_data_shows_the_departure_or_z);
-    RUN_TEST(test_screen_number_goes_after_30_s_and_question_becomes_cross_at_10_min);
+    RUN_TEST(test_screen_number_goes_after_60_s_and_question_becomes_cross_at_10_min);
     RUN_TEST(test_screen_wifi_problem_names_wifi_not_sl);
     RUN_TEST(test_screen_no_data_since_start_spins_then_counts_from_start);
     RUN_TEST(test_screen_priority_bang_then_cross_then_question);

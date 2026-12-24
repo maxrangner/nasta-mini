@@ -1,6 +1,7 @@
 #include "departure_parser.h"
 
 #include <string.h>
+#include "sl_time.h"
 #include "utils.h"
 
 namespace sl {
@@ -51,7 +52,8 @@ bool DepartureParser::onValue(const json::Value& value, void* context) {
             self->has_display_ = false;
             self->has_line_id_ = false;
             self->has_transport_ = false;
-            self->expected_state_ = false;
+            self->has_time_ = false;
+            self->running_ = false;
         } else if (value.token == json::Token::OBJECT_END) {
             self->finishDeparture();
         }
@@ -99,10 +101,13 @@ void DepartureParser::onField(const json::Value& value) {
             json::copyText(departure_.display, sizeof(departure_.display), value.text);
             has_display_ = true;
         } else if (strcmp(value.key, "expected") == 0) {
-            json::copyText(departure_.expected, sizeof(departure_.expected), value.text);
+            int64_t local_s = 0;
+            has_time_ = sl::parseLocalTime(value.text, &local_s) &&
+                        sl::localToUtc(local_s, reply_s_, &departure_.expected_s);
         } else if (strcmp(value.key, "state") == 0) {
-            expected_state_ = strcmp(value.text, "EXPECTED") == 0;
+            // On its way, or standing at the stop. Cancelled and the like are left out.
             departure_.at_stop = strcmp(value.text, "ATSTOP") == 0;
+            running_ = departure_.at_stop || strcmp(value.text, "EXPECTED") == 0;
         }
     } else if (value.token == json::Token::NUMBER && strcmp(value.key, "direction_code") == 0) {
         uint32_t direction = 0;
@@ -117,10 +122,10 @@ void DepartureParser::finishDeparture() {
     if (listed_ < UINT16_MAX) {
         listed_++;
     }
-    if (!expected_state_) {
+    if (!running_) {
         return;
     }
-    if (!has_destination_ || !has_direction_ || !has_display_ || !has_line_id_ || !has_transport_) {
+    if (!has_destination_ || !has_direction_ || !has_display_ || !has_line_id_ || !has_transport_ || !has_time_) {
         return;
     }
     if (transport_filter_ != TransportMode::UNKNOWN && transport_ != transport_filter_) {

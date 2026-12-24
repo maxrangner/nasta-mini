@@ -1,6 +1,7 @@
 #include "unity.h"
 
 #include <string.h>
+#include <initializer_list>
 
 #include "display.h"
 #include "system_manager.h"
@@ -122,6 +123,30 @@ static void assertModeRequested(NetworkMode mode) {
 static void assertNoModeRequested() {
     ModeRequest request {};
     TEST_ASSERT_FALSE(takeModeRequest(&request));
+}
+
+// SL's clock in the tests: 2026-12-24 23:09:31 UTC.
+static constexpr uint32_t kSlTime = 1798153771u;
+
+// A good reply, arriving now: trains in direction 1, this many seconds away.
+static NetworkState makeReply(std::initializer_list<int32_t> seconds_away) {
+    static uint8_t replies = 0;
+    NetworkState network_state {};
+    network_state.link_up = true;
+    network_state.has_fetched = true;
+    network_state.consecutive_ok = ++replies;
+    network_state.last_fetch_ok_tick = fake_tick;
+    network_state.sl_time_s = kSlTime + fake_tick / configTICK_RATE_HZ;
+    DirectionDepartures& direction = network_state.departures.directions[0];
+    for (int32_t away : seconds_away) {
+        Departure& departure = direction.departures[direction.count];
+        departure.direction_code = 1;
+        departure.id = 19;
+        departure.journey_id = 1000 + direction.count;
+        departure.expected_s = network_state.sl_time_s + away;
+        direction.count++;
+    }
+    return network_state;
 }
 
 static void sendSystemEvent(SystemEventType type) {
@@ -436,7 +461,9 @@ void test_system_manager_shows_question_then_cross_as_data_gets_old(void)
     sendNetworkState(network_state);
     TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
 
-    advanceMs(30 * 1000);
+    advanceMs(60 * 1000 - 100);
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
+    advanceMs(100);
     DisplayState display_state = currentDisplayState();
     TEST_ASSERT_EQUAL(SystemState::PROBLEM, display_state.system_state);
     TEST_ASSERT_EQUAL(ProblemSymbol::QUESTION, display_state.problem_symbol);
@@ -598,12 +625,10 @@ void test_system_manager_enters_departures_state_when_network_has_departures(voi
     NetworkState network_state {};
     network_state.link_up = true;
     network_state.has_fetched = true;
+    network_state.last_fetch_ok_tick = fake_tick;
+    network_state.sl_time_s = kSlTime;
     network_state.departures.directions[0].count = 1;
-    memcpy(
-        network_state.departures.directions[0].departures[0].display,
-        "5 min",
-        sizeof("5 min")
-    );
+    network_state.departures.directions[0].departures[0].expected_s = kSlTime + 5 * 60 + 30;
 
     sendNetworkState(network_state);
 
@@ -829,4 +854,84 @@ void test_system_manager_failed_save_clears_when_setup_is_cancelled(void)
     DisplayState display_state = currentDisplayState();
     TEST_ASSERT_EQUAL(SystemState::CONNECTING, display_state.system_state);
     TEST_ASSERT_EQUAL_UINT8(0, display_state.problem_code);
+}
+
+void test_system_manager_counts_the_minutes_down_by_itself(void)
+{
+    sendNetworkState(makeReply({ 200, 600 }));
+    TEST_ASSERT_EQUAL_STRING("3 min", currentDisplayState().departure_text);
+    advanceMs(20 * 1000);
+    TEST_ASSERT_EQUAL_STRING("3 min", currentDisplayState().departure_text);
+    advanceMs(1000);
+    TEST_ASSERT_EQUAL_STRING("2 min", currentDisplayState().departure_text);
+
+    // No new reply (the fetch is refused): the number goes on by itself.
+    advanceMs(30 * 1000);
+    TEST_ASSERT_EQUAL_STRING("2 min", currentDisplayState().departure_text);
+    advanceMs(8 * 1000);
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, display_state.system_state);
+    TEST_ASSERT_EQUAL_STRING("2 min", display_state.departure_text);
+
+    // 60 s without a good reply: `?`, no number.
+    advanceMs(1000);
+    TEST_ASSERT_EQUAL(SystemState::PROBLEM, currentDisplayState().system_state);
+}
+
+void test_system_manager_nu_then_the_next_train_when_the_fetch_fails(void)
+{
+    sendNetworkState(makeReply({ 10, 400 }));
+    TEST_ASSERT_EQUAL_STRING("Nu", currentDisplayState().departure_text);
+    advanceMs(39 * 1000);
+    TEST_ASSERT_EQUAL_STRING("Nu", currentDisplayState().departure_text);
+    // 30 s after its time and no new reply: the next train.
+    advanceMs(1000);
+    TEST_ASSERT_EQUAL_STRING("6 min", currentDisplayState().departure_text);
+}
+
+void test_system_manager_nu_stays_while_sl_lists_the_train(void)
+{
+    // A reply every 20 s, each still listing the train that should have left.
+    for (int reply = 0; reply < 7; reply++) {
+        int32_t first = 10 - 20 * reply;
+        sendNetworkState(makeReply({ first, first + 390 }));
+        advanceMs(19 * 1000);
+        TEST_ASSERT_EQUAL_STRING("Nu", currentDisplayState().departure_text);
+        advanceMs(1000);
+    }
+    // SL removes it: the next one shows.
+    sendNetworkState(makeReply({ 250 }));
+    TEST_ASSERT_EQUAL_STRING("4 min", currentDisplayState().departure_text);
+}
+
+void test_system_manager_number_does_not_step_up_for_a_small_delay(void)
+{
+    sendNetworkState(makeReply({ 185 }));
+    TEST_ASSERT_EQUAL_STRING("3 min", currentDisplayState().departure_text);
+
+    // 20 s later SL's time for the same train is 15 s later: it would read
+    // "3 min" again after the device had gone to "2 min".
+    advanceMs(20 * 1000);
+    TEST_ASSERT_EQUAL_STRING("2 min", currentDisplayState().departure_text);
+    sendNetworkState(makeReply({ 180 }));
+    TEST_ASSERT_EQUAL_STRING("2 min", currentDisplayState().departure_text);
+
+    // Held up by a minute: follow SL.
+    advanceMs(20 * 1000);
+    sendNetworkState(makeReply({ 205 }));
+    TEST_ASSERT_EQUAL_STRING("3 min", currentDisplayState().departure_text);
+}
+
+void test_system_manager_empty_direction_shows_z_only_from_a_reply(void)
+{
+    // One train, then the fetch fails: it stays "Nu", it never turns into Z z.
+    sendNetworkState(makeReply({ 5 }));
+    advanceMs(50 * 1000);
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, display_state.system_state);
+    TEST_ASSERT_EQUAL_STRING("Nu", display_state.departure_text);
+
+    // A good reply without a train in this direction: Z z.
+    sendNetworkState(makeReply({}));
+    TEST_ASSERT_EQUAL(SystemState::NO_DEPARTURES, currentDisplayState().system_state);
 }

@@ -30,52 +30,56 @@ struct ExpectedDeparture {
     const char* destination;
     const char* display;
     uint16_t line;
-    const char* expected;
+    uint32_t expected_s;    // Unix seconds, UTC
     uint64_t journey;
+    bool at_stop;
 };
 
+// Made from the fixture files by a separate script following the same rules:
+// state EXPECTED or ATSTOP, the first three per direction, times as UTC.
 static const ExpectedDeparture kExpected[] = {
-    { 1, "Ropsten", "3 min", 13, "2026-12-25T00:13:06", 2026122426308ull },
-    { 1, "Södersjukhuset", "5 min", 3, "2026-12-25T00:15:00", 2026122425061ull },
-    { 1, "Tanto", "6 min", 55, "2026-12-25T00:16:04", 2026122425836ull },
-    { 2, "Norrtull", "4 min", 2, "2026-12-25T00:13:36", 2026122424988ull },
-    { 2, "Henriksdalsberget", "6 min", 55, "2026-12-25T00:15:38", 2026122425876ull },
-    { 2, "Karolinska sjukhuset", "8 min", 3, "2026-12-25T00:17:18", 2026122425134ull },
-    { 1, "Hässelby strand", "4 min", 19, "2026-12-25T00:13:43", 2026122416887ull },
-    { 1, "Ropsten", "7 min", 13, "2026-12-25T00:16:48", 2026122426308ull },
-    { 1, "Skansen", "10 min", 7, "2026-12-25T00:20:00", 2026122401159ull },
-    { 2, "Farsta strand", "5 min", 18, "2026-12-25T00:15:12", 2026122416897ull },
-    { 2, "Fruängen", "6 min", 14, "2026-12-25T00:16:06", 2026122426200ull },
-    { 2, "Kungsträdgården", "8 min", 11, "2026-12-25T00:17:42", 2026122436377ull },
-    { 1, "Hässelby strand", "3 min", 19, "2026-12-25T00:13:43", 2026122416887ull },
-    { 1, "Ropsten", "6 min", 13, "2026-12-25T00:16:48", 2026122426308ull },
-    { 1, "Hjulsta", "12 min", 10, "2026-12-25T00:22:54", 2026122436386ull },
-    { 2, "Farsta strand", "4 min", 18, "2026-12-25T00:15:12", 2026122416897ull },
-    { 2, "Fruängen", "5 min", 14, "2026-12-25T00:16:06", 2026122426200ull },
-    { 2, "Kungsträdgården", "7 min", 11, "2026-12-25T00:17:42", 2026122436377ull },
-    { 1, "Hornsberg", "Nu", 61, "2026-12-25T00:11:00", 2026122426106ull },
-    { 1, "Henriksdalsberget", "3 min", 53, "2026-12-25T00:13:46", 2026122425674ull },
-    { 1, "Gullmarsplan", "7 min", 4, "2026-12-25T00:17:52", 2026122425222ull },
-    { 2, "Uppsala C", "Nu", 40, "2026-12-25T00:10:00", 2026122402280ull },
-    { 2, "Radiohuset", "3 min", 4, "2026-12-25T00:13:13", 2026122425311ull },
-    { 2, "Frösundavik", "5 min", 67, "2026-12-25T00:16:00", 2026122426357ull },
-    { 1, "Norsborg", "01:05", 191, "2026-12-25T01:05:59", 2026122400001ull },
-    { 1, "Farsta strand", "01:11", 193, "2026-12-25T01:11:00", 2026122400001ull },
-    { 1, "Fruängen", "01:20", 192, "2026-12-25T01:20:59", 2026122400001ull },
-    { 2, "Centralen", "8 min", 69, "2026-12-25T00:17:44", 2026122426437ull },
-    { 2, "Stockholm C", "01:01", 195, "2026-12-25T01:01:51", 2026122400002ull },
-    { 2, "Stockholm C", "01:14", 194, "2026-12-25T01:14:51", 2026122400002ull },
-    { 1, "Ropsten", "3 min", 13, "2026-12-25T00:13:06", 2026122426308ull },
-    { 1, "Vällingby", "10 min", 18, "2026-12-25T00:19:18", 2026122416894ull },
-    { 1, "Mörby Centrum", "10 min", 14, "2026-12-25T00:19:20", 2026122426088ull },
-    { 2, "Farsta strand", "9 min", 18, "2026-12-25T00:18:44", 2026122416897ull },
-    { 2, "Fruängen", "10 min", 14, "2026-12-25T00:19:42", 2026122426200ull },
-    { 2, "Norsborg", "17 min", 13, "2026-12-25T00:26:36", 2026122426400ull },
+    { 1, "H\xC3\xA4" "sselby strand", "Nu", 19, 1798153800u, 2026122416887ull, true },
+    { 1, "Ropsten", "3 min", 13, 1798153986u, 2026122426308ull, false },
+    { 1, "S\xC3\xB6" "dersjukhuset", "5 min", 3, 1798154100u, 2026122425061ull, false },
+    { 2, "Norrtull", "4 min", 2, 1798154016u, 2026122424988ull, false },
+    { 2, "Henriksdalsberget", "6 min", 55, 1798154138u, 2026122425876ull, false },
+    { 2, "Karolinska sjukhuset", "8 min", 3, 1798154238u, 2026122425134ull, false },
+    { 1, "\xC3\x84" "lvsj\xC3\xB6" "", "Nu", 41, 1798153740u, 2026122402981ull, true },
+    { 1, "H\xC3\xA4" "sselby strand", "4 min", 19, 1798154023u, 2026122416887ull, false },
+    { 1, "Ropsten", "7 min", 13, 1798154208u, 2026122426308ull, false },
+    { 2, "Kungstr\xC3\xA4" "dg\xC3\xA5" "rden", "Nu", 10, 1798153800u, 2026122436374ull, true },
+    { 2, "Farsta strand", "5 min", 18, 1798154112u, 2026122416897ull, false },
+    { 2, "Fru\xC3\xA4" "ngen", "6 min", 14, 1798154166u, 2026122426200ull, false },
+    { 1, "H\xC3\xA4" "sselby strand", "3 min", 19, 1798154023u, 2026122416887ull, false },
+    { 1, "Ropsten", "6 min", 13, 1798154208u, 2026122426308ull, false },
+    { 1, "Hjulsta", "12 min", 10, 1798154574u, 2026122436386ull, false },
+    { 2, "Farsta strand", "4 min", 18, 1798154112u, 2026122416897ull, false },
+    { 2, "Fru\xC3\xA4" "ngen", "5 min", 14, 1798154166u, 2026122426200ull, false },
+    { 2, "Kungstr\xC3\xA4" "dg\xC3\xA5" "rden", "7 min", 11, 1798154262u, 2026122436377ull, false },
+    { 1, "Sofia", "Nu", 2, 1798153780u, 2026122424913ull, true },
+    { 1, "Hornsberg", "Nu", 61, 1798153860u, 2026122426106ull, false },
+    { 1, "Henriksdalsberget", "3 min", 53, 1798154026u, 2026122425674ull, false },
+    { 2, "Uppsala C", "Nu", 40, 1798153800u, 2026122402280ull, false },
+    { 2, "Solna centrum", "Nu", 6, 1798153817u, 2026122425544ull, true },
+    { 2, "Farsta strand", "Nu", 18, 1798153847u, 2026122416897ull, true },
+    { 1, "Norsborg", "01:05", 191, 1798157159u, 2026122400001ull, false },
+    { 1, "Farsta strand", "01:11", 193, 1798157460u, 2026122400001ull, false },
+    { 1, "Fru\xC3\xA4" "ngen", "01:20", 192, 1798158059u, 2026122400001ull, false },
+    { 2, "Centralen", "8 min", 69, 1798154264u, 2026122426437ull, false },
+    { 2, "Stockholm C", "01:01", 195, 1798156911u, 2026122400002ull, false },
+    { 2, "Stockholm C", "01:14", 194, 1798157691u, 2026122400002ull, false },
+    { 1, "H\xC3\xA4" "sselby strand", "Nu", 19, 1798153800u, 2026122416887ull, true },
+    { 1, "Ropsten", "3 min", 13, 1798153986u, 2026122426308ull, false },
+    { 1, "V\xC3\xA4" "llingby", "10 min", 18, 1798154358u, 2026122416894ull, false },
+    { 2, "Farsta strand", "9 min", 18, 1798154324u, 2026122416897ull, false },
+    { 2, "Fru\xC3\xA4" "ngen", "10 min", 14, 1798154382u, 2026122426200ull, false },
+    { 2, "Norsborg", "17 min", 13, 1798154796u, 2026122426400ull, false },
 };
 
 struct FixtureCase {
     const char* name;
     TransportMode filter;
+    uint32_t reply_s;   // the reply's Date header (fixtures/sl/README.md)
     uint16_t listed;
     size_t first;       // index into kExpected
     uint8_t count_1;
@@ -83,13 +87,13 @@ struct FixtureCase {
 };
 
 static const FixtureCase kCases[] = {
-    { "slussen", TransportMode::UNKNOWN, 144, 0, 3, 3 },
-    { "tcentralen", TransportMode::UNKNOWN, 101, 6, 3, 3 },
-    { "tcentralen_metro", TransportMode::METRO, 42, 12, 3, 3 },
-    { "odenplan", TransportMode::UNKNOWN, 105, 18, 3, 3 },
-    { "empty", TransportMode::UNKNOWN, 0, 24, 0, 0 },
-    { "tcentralen", TransportMode::BUS, 101, 24, 3, 3 },
-    { "slussen", TransportMode::METRO, 144, 30, 3, 3 },
+    { "slussen", TransportMode::UNKNOWN, 1798153771u, 144, 0, 3, 3 },
+    { "tcentralen", TransportMode::UNKNOWN, 1798153786u, 101, 6, 3, 3 },
+    { "tcentralen_metro", TransportMode::METRO, 1798153860u, 42, 12, 3, 3 },
+    { "odenplan", TransportMode::UNKNOWN, 1798153816u, 105, 18, 3, 3 },
+    { "empty", TransportMode::UNKNOWN, 1798153832u, 0, 24, 0, 0 },
+    { "tcentralen", TransportMode::BUS, 1798153786u, 101, 24, 3, 3 },
+    { "slussen", TransportMode::METRO, 1798153771u, 144, 30, 3, 3 },
 };
 
 static bool parseInChunks(sl::DepartureParser& parser, const std::string& json, size_t chunk) {
@@ -118,9 +122,9 @@ static void checkCase(const FixtureCase& fixture, const sl::DepartureParser& par
             TEST_ASSERT_EQUAL_STRING_MESSAGE(want.destination, got.destination, fixture.name);
             TEST_ASSERT_EQUAL_STRING_MESSAGE(want.display, got.display, fixture.name);
             TEST_ASSERT_EQUAL_UINT16_MESSAGE(want.line, got.id, fixture.name);
-            TEST_ASSERT_EQUAL_STRING_MESSAGE(want.expected, got.expected, fixture.name);
+            TEST_ASSERT_EQUAL_UINT32_MESSAGE(want.expected_s, got.expected_s, fixture.name);
             TEST_ASSERT_TRUE_MESSAGE(want.journey == got.journey_id, fixture.name);
-            TEST_ASSERT_FALSE_MESSAGE(got.at_stop, fixture.name);
+            TEST_ASSERT_EQUAL_MESSAGE(want.at_stop, got.at_stop, fixture.name);
         }
     }
 }
@@ -132,6 +136,7 @@ void test_departure_parser_reads_the_real_sl_replies(void) {
         for (size_t chunk : { json.size(), size_t(1024), size_t(512), size_t(97), size_t(7) }) {
             sl::DepartureParser parser;
             parser.reset(fixture.filter);
+            parser.setReplyTime(fixture.reply_s);
             TEST_ASSERT_TRUE_MESSAGE(parseInChunks(parser, json, chunk), fixture.name);
             checkCase(fixture, parser);
         }
@@ -144,6 +149,7 @@ void test_departure_parser_gives_the_same_result_at_every_split(void) {
         std::string json = readFixture((std::string(fixture.name) + ".json").c_str());
         sl::DepartureParser parser;
         parser.reset(fixture.filter);
+        parser.setReplyTime(fixture.reply_s);
         TEST_ASSERT_TRUE_MESSAGE(parseInChunks(parser, json, 1), fixture.name);
         checkCase(fixture, parser);
     }
@@ -226,8 +232,11 @@ static std::string reply(const char* destination, const char* direction, const c
 void test_departure_parser_keeps_only_usable_departures(void) {
     sl::DepartureParser parser;
 
+    // 2026-12-24 22:30:00 UTC; the departure's "expected" is 23:39:39 Swedish time.
+    static constexpr uint32_t kReplyTime = 1798151400u;
     std::string good = reply("Skarpn\xC3\xA4" "ck", "2", "EXPECTED", "METRO");
     parser.reset(TransportMode::UNKNOWN);
+    parser.setReplyTime(kReplyTime);
     TEST_ASSERT_TRUE(parser.feed(good.data(), good.size()));
     TEST_ASSERT_TRUE(parser.complete());
     TEST_ASSERT_EQUAL_UINT8(0, parser.result().directions[0].count);
@@ -235,16 +244,34 @@ void test_departure_parser_keeps_only_usable_departures(void) {
     const Departure& departure = parser.result().directions[1].departures[0];
     TEST_ASSERT_EQUAL_STRING("Skarpn\xC3\xA4" "ck", departure.destination);
     TEST_ASSERT_EQUAL_STRING("5 min", departure.display);
-    TEST_ASSERT_EQUAL_STRING("2026-12-24T23:39:39", departure.expected);
+    TEST_ASSERT_EQUAL_UINT32(kReplyTime + 9 * 60 + 39, departure.expected_s);
+    TEST_ASSERT_FALSE(departure.at_stop);
     TEST_ASSERT_EQUAL_UINT16(17, departure.id);        // the line's id, not the stop area's
     TEST_ASSERT_TRUE(departure.journey_id == 2026122416853ull);
+
+    // A train standing at the stop counts too.
+    std::string standing = reply("Ropsten", "1", "ATSTOP", "METRO");
+    parser.reset(TransportMode::UNKNOWN);
+    parser.setReplyTime(kReplyTime);
+    TEST_ASSERT_TRUE(parser.feed(standing.data(), standing.size()));
+    TEST_ASSERT_EQUAL_UINT8(1, parser.result().directions[0].count);
+    TEST_ASSERT_TRUE(parser.result().directions[0].departures[0].at_stop);
+
+    // Without a usable time there is nothing to count down to.
+    std::string no_time = good;
+    no_time.replace(no_time.find("2026-12-24T23:39:39"), 19, "soon");
+    parser.reset(TransportMode::UNKNOWN);
+    parser.setReplyTime(kReplyTime);
+    TEST_ASSERT_TRUE(parser.feed(no_time.data(), no_time.size()));
+    TEST_ASSERT_TRUE(parser.complete());
+    TEST_ASSERT_EQUAL_UINT8(0, parser.result().directions[1].count);
 
     struct { const char* direction; const char* state; const char* mode; TransportMode filter; } skipped[] = {
         { "3", "EXPECTED", "METRO", TransportMode::UNKNOWN },      // no such direction
         { "0", "EXPECTED", "METRO", TransportMode::UNKNOWN },
         { "\"1\"", "EXPECTED", "METRO", TransportMode::UNKNOWN },  // not a number
         { "1", "CANCELLED", "METRO", TransportMode::UNKNOWN },
-        { "1", "ATSTOP", "METRO", TransportMode::UNKNOWN },
+        { "1", "NOTEXPECTED", "METRO", TransportMode::UNKNOWN },
         { "1", "EXPECTED", "BUS", TransportMode::METRO },          // filtered out
     };
     for (const auto& item : skipped) {

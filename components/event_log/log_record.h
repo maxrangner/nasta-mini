@@ -32,6 +32,8 @@ enum class RecordType : uint8_t {
     FETCH_REFUSED = 22,
     SL_CONNECTION = 23,
     GZIP_OFF = 24,
+    COUNTDOWN_DIFF = 25,      // the device's number and SL's text were 2 minutes or more apart
+    COUNTDOWN_TALLY = 26,     // once an hour: how the device's numbers compared with SL's texts
 };
 
 static constexpr uint8_t kRecordMarker = 0xA5;
@@ -103,6 +105,7 @@ enum class FetchError : uint8_t {
     EMPTY,
     BAD_JSON,
     BAD_GZIP,                 // a compressed reply didn't unpack or its check failed
+    EMPTY_LIST,               // no departures listed although a known train hasn't left
 };
 
 struct FetchFailPayload {
@@ -131,6 +134,25 @@ struct SlConnectionPayload {
 };
 
 // Compressed replies were turned off until the next restart.
+// The device counts the minutes itself; each reply's own text is the check.
+struct CountdownDiffPayload {
+    uint8_t direction;        // 1 or 2
+    uint8_t at_stop;          // SL said the train was standing at the stop
+    uint16_t line;
+    int32_t seconds_left;     // by the device's count, when the reply was made
+    int16_t minutes_apart;    // the device's number minus SL's
+    char sl_text[10];         // what SL showed
+};
+
+struct CountdownTallyPayload {
+    uint16_t replies;
+    uint16_t compared;        // departures compared
+    uint16_t same;
+    uint16_t device_lower;    // the device showed one minute less than SL
+    uint16_t device_higher;   // one minute more
+    uint16_t far_apart;       // two minutes or more
+};
+
 struct GzipOffPayload {
     uint8_t reason;           // GzipOffReason
     uint8_t reserved[3];

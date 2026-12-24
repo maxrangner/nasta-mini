@@ -4,6 +4,8 @@
 #include "freertos/task.h"
 #include "app_context.h"
 #include "button_driver.h"
+#include "countdown.h"
+#include "log_record.h"
 #include "display.h"
 #include "message_types.h"
 #include "screen_policy.h"
@@ -46,6 +48,17 @@ class SystemManager {
     DisplayBrightness preview_brightness_ = kDefaultDisplayBrightness;
     bool preview_rotate_180_ = false;
 
+    // The device's numbers against SL's own texts, for the log.
+    static constexpr uint32_t kTallyIntervalMs_ = 60 * 60 * 1000;
+    eventlog::CountdownTallyPayload tally_ {};
+    TickType_t tally_started_tick_ = 0;
+    struct RecordedDiff {
+        uint64_t journey_id = 0;
+        uint16_t line = 0;
+        int16_t minutes_apart = 0;
+    };
+    RecordedDiff recorded_diffs_[kMaxDepartureDirections][kMaxDeparturesPerDirection] {};
+
     // Long-press fill.
     bool button_down_ = false;
     TickType_t button_down_tick_ = 0;
@@ -62,6 +75,9 @@ private:
     void handleSystemEvent(const SystemEvent& system_event);
     void readNetworkState();
     void handleNetworkState(const NetworkState& network_state);
+    uint32_t slNow(TickType_t now) const;
+    void compareWithSl();
+    void recordTally(TickType_t now);
     void handleSetupLockout();
     void handleShortPress();
     void handleToggleDirection();

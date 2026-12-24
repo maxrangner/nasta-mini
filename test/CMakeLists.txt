@@ -60,6 +60,8 @@ add_host_test(nasta_mini_system_manager_host_integration_tests
         ../components/system_manager/system_manager.cpp
         ../components/system_manager/screen_policy.cpp
         ../components/system_manager/test/system_manager_host_integration_test.cpp
+        ../components/common/countdown.cpp
+        ../components/common/sl_time.cpp
         ../components/event_log/boot_history.cpp
         support/event_log_stub.cpp
     INCLUDE_DIRS
@@ -90,8 +92,10 @@ add_host_test(nasta_mini_event_log_unit_tests
         ../components/event_log/log_ring.cpp
         ../components/event_log/log_queue.cpp
         ../components/event_log/log_text.cpp
+        ../components/common/sl_time.cpp
     INCLUDE_DIRS
         ../components/event_log
+        ../components/common
 )
 
 add_host_test(nasta_mini_connection_policy_unit_tests
@@ -139,8 +143,8 @@ add_host_test(nasta_mini_portal_unit_tests
         ../components/common
 )
 
-# What SL sends: the JSON reader, the departures parser and the gzip reading,
-# against the real replies in test/fixtures/sl.
+# What SL sends: the JSON reader, the departures parser, the gzip reading and
+# the countdown, against the real replies in test/fixtures/sl.
 add_host_test(nasta_mini_sl_data_unit_tests
     SOURCES
         main/sl_data_unit_tests_main.cpp
@@ -150,6 +154,10 @@ add_host_test(nasta_mini_sl_data_unit_tests
         ../components/network_manager/departure_parser.cpp
         ../components/network_manager/test/departure_parser_unit_test.cpp
         ../components/common/crc32.cpp
+        ../components/common/sl_time.cpp
+        ../components/common/test/sl_time_unit_test.cpp
+        ../components/common/countdown.cpp
+        ../components/common/test/countdown_unit_test.cpp
         ../components/network_manager/gzip_stream.cpp
         ../components/network_manager/test/gzip_stream_unit_test.cpp
         support/test_inflate.cpp
