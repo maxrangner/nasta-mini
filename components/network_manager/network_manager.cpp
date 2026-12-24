@@ -1,5 +1,6 @@
 #include "network_manager.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_tls_errors.h"
@@ -439,7 +440,12 @@ void NetworkManager::networkTask(void* pvParameters) {
     auto* self = static_cast<NetworkManager*>(pvParameters);
     NetworkCommand command {};
 
+    // A hung loop restarts the device (task watchdog, 30 s, sdkconfig).
+    // Long calls show progress: every HTTP event resets it (httpEventHandler).
+    esp_task_wdt_add(nullptr);
+
     while(true) {
+        esp_task_wdt_reset();
         // In setup the DNS server needs quick turns; a running download
         // (which works in time budgets) waits one tick, so the idle task
         // still runs and the watchdog stays fed.
@@ -514,7 +520,9 @@ bool NetworkManager::failFetch(esp_http_client_handle_t client, eventlog::FetchE
 }
 
 // Reads the SL Date header to anchor log times to UTC (once per boot).
+// Every event is progress, so a slow fetch isn't taken for a hung task.
 esp_err_t NetworkManager::httpEventHandler(esp_http_client_event_t* event) {
+    esp_task_wdt_reset();
     if (event->event_id == HTTP_EVENT_ON_HEADER &&
         event->header_key != nullptr && event->header_value != nullptr &&
         strcasecmp(event->header_key, "Date") == 0) {

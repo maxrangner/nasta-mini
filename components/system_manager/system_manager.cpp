@@ -1,5 +1,6 @@
 #include "system_manager.h"
 #include "esp_log.h"
+#include "esp_task_wdt.h"
 #include "settings_storage.h"
 #include "event_log.h"
 #include "problem_codes.h"
@@ -488,10 +489,13 @@ DisplayState SystemManager::buildDisplayState() const {
 
 void SystemManager::systemTask(void* pvParameters) {
     auto* self = static_cast<SystemManager*>(pvParameters);
+    // A hung loop restarts the device (task watchdog, 30 s, sdkconfig).
+    esp_task_wdt_add(nullptr);
     self->startRuntime();
     TickType_t next_update = xTaskGetTickCount();
 
     while(true) {
+        esp_task_wdt_reset();
         SystemEvent system_event {};
 
         while (xQueueReceive(self->system_in_queue_, &system_event, 0) == pdTRUE) {

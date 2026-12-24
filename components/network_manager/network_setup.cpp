@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "event_log.h"
 #include "portal_http.h"
@@ -447,6 +448,7 @@ void NetworkManager::startStopListDownload() {
     config.method = HTTP_METHOD_GET;
     config.timeout_ms = 5000;
     config.crt_bundle_attach = esp_crt_bundle_attach;
+    config.event_handler = httpEventHandler;
     stops_client_ = esp_http_client_init(&config);
     if (stops_client_ == nullptr) {
         failStopListDownload("client");
@@ -462,6 +464,8 @@ void NetworkManager::startStopListDownload() {
         failStopListDownload("HTTP status");
         return;
     }
+    // Erasing the old list can take a few seconds.
+    esp_task_wdt_reset();
     if (!stopstore::begin()) {
         failStopListDownload("flash");
         return;
@@ -569,6 +573,9 @@ void NetworkManager::factoryReset() {
     cancelSetupJobs();
     wifi_interface_.stop();
     clearSetupSecrets();
+
+    // Erasing the whole log takes a while and the device restarts right after.
+    esp_task_wdt_delete(nullptr);
 
     eraseDeviceSettings();
     eraseAllStateValues();
