@@ -162,8 +162,9 @@ void Display::renderState() {
     }
 }
 
-// The setup code: white `>` marks the start, then the 4 pairs. Before the
-// code is known, the setup pattern.
+// The setup code: white `>` marks the start, then the 4 pairs with a bar at
+// the bottom that is full at the last one. Before the code is known, the
+// setup pattern.
 void Display::showSetup() {
     if (state_.setup_code[0] == '\0') {
         matrix_->showSetup(frame_);
@@ -177,7 +178,7 @@ void Display::showSetup() {
     }
     char pair[3] = { state_.setup_code[(slot - 1) * 2], state_.setup_code[(slot - 1) * 2 + 1], '\0' };
     uint8_t level = displayBrightnessValue(state_.brightness);
-    matrix_->showText(pair, level, level, level);
+    matrix_->showText(pair, level, level, level, static_cast<uint8_t>(slot * 2));
 }
 
 // `?` yellow, `x` and `!` red; the words take the symbol's colour.

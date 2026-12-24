@@ -25,7 +25,7 @@ public:
     void showCross();
     void showBang(uint32_t frame);
     void showCheck();
-    void showText(const char* text, uint8_t r, uint8_t g, uint8_t b);
+    void showText(const char* text, uint8_t r, uint8_t g, uint8_t b, uint8_t bar_leds = 0);
     void showHoldFill(uint8_t rows);
     void showStartMarker();
     void showDirectionLeft();

@@ -31,7 +31,7 @@ Hold the button to open setup: the display fills up from the bottom, and once it
 
 ## Setup
 
-On first boot, or after holding the button, the box opens its own Wi-Fi network and shows a **setup code** on the display: a white `>`, then four pairs of digits. Those eight digits are the network's password.
+On first boot, or after holding the button, the box opens its own Wi-Fi network and shows a **setup code** on the display: a white `>`, then four pairs of digits, with a bar at the bottom that is full at the last pair. Those eight digits are the network's password.
 
 1. On your phone, open the Wi-Fi settings and pick the network called `Nasta Mini XXXX http://4.3.2.1` (`XXXX` changes every time).
 2. Type the eight digits from the display.

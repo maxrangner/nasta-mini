@@ -27,8 +27,8 @@ struct DisplayState {
     char setup_code[kSetupCodeLength + 1] = {};   // in setup: the network's code
 };
 
-// Setup code cycle: a white `>` then the 4 digit pairs, about 1.5 s each.
-static constexpr uint32_t kSetupCodeSlotFrames = 15;
+// Setup code cycle: a white `>` then the 4 digit pairs, about 2 s each.
+static constexpr uint32_t kSetupCodeSlotFrames = 20;
 
 // Problem message sequence: the symbol for about 5 s, then each word frame
 // for about 1 s (frames are 100 ms). Returns the 2-character text to show at

@@ -185,22 +185,15 @@ void LedMatrix::showCheck() {
     drawGraphic(kCheck);
 }
 
-// Two characters from the 3x5 font, side by side.
-void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b) {
+// Two characters side by side. bar_leds lights that many
+// LEDs of the bottom row, from the left.
+void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b, uint8_t bar_leds) {
     if (led_strip_ == nullptr || text == nullptr) return;
 
     uint8_t graphic[kLedCount_] = {};
-    for (uint8_t i = 0; i < 2 && text[i] != '\0'; i++) {
-        const uint8_t* rows = fontRows(text[i]);
-        if (rows == nullptr) continue;
-        const uint8_t left = i == 0 ? 0 : 4;
-        for (uint8_t row = 0; row < 5; row++) {
-            for (uint8_t col = 0; col < 3; col++) {
-                if (rows[row] & (0b100 >> col)) {
-                    graphic[(row + 1) * kMatrixWidth_ + left + col] = 1;
-                }
-            }
-        }
+    drawTextGraphic(text, graphic);
+    for (uint8_t col = 0; col < bar_leds && col < kMatrixWidth_; col++) {
+        graphic[(kMatrixWidth_ - 1) * kMatrixWidth_ + col] = 1;
     }
     setColor(r, g, b);
     drawGraphic(graphic);

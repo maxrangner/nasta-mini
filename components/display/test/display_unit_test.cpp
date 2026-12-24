@@ -4,6 +4,7 @@
 
 #include "display.h"
 #include "led_matrix.h"
+#include "matrix_graphics.h"
 
 enum class RenderKind : uint8_t {
     NONE,
@@ -37,6 +38,7 @@ struct RenderCall {
     uint8_t green = 0;
     uint8_t blue = 0;
     uint8_t rows = 0;
+    uint8_t bar_leds = 0;
 };
 
 static Display display_under_test {};
@@ -147,11 +149,12 @@ void LedMatrix::showCheck() {
     last_render.kind = RenderKind::CHECK;
 }
 
-void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b) {
+void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b, uint8_t bar_leds) {
     clearLastRender();
     last_render.kind = RenderKind::TEXT;
     memcpy(last_render.text, text, 2);
     last_render.text[2] = '\0';
+    last_render.bar_leds = bar_leds;
     last_render.red = r;
     last_render.green = g;
     last_render.blue = b;
@@ -593,9 +596,11 @@ void test_display_setup_code_cycles_marker_then_pairs(void)
     runFrames(kSetupCodeSlotFrames);
     TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
     TEST_ASSERT_EQUAL_STRING("12", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(2, last_render.bar_leds);
     TEST_ASSERT_EQUAL_UINT8(last_render.red, last_render.blue);   // white
     runFrames(kSetupCodeSlotFrames * 3);
     TEST_ASSERT_EQUAL_STRING("78", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(8, last_render.bar_leds);   // full at the last pair
     runFrames(kSetupCodeSlotFrames);
     TEST_ASSERT_EQUAL(RenderKind::START_MARKER, last_render.kind);
 }
@@ -610,4 +615,53 @@ void test_display_lockout_shows_cross_for_3_s(void)
     TEST_ASSERT_EQUAL(RenderKind::CROSS, last_render.kind);
     runFrames(1);
     TEST_ASSERT_EQUAL(RenderKind::CONNECTING, last_render.kind);
+}
+
+// Draws the text and compares rows 1-5; the other rows stay free.
+static void assertTextLooksLike(const char* text, const char* const rows[5]) {
+    uint8_t graphic[64] = {};
+    drawTextGraphic(text, graphic);
+    for (uint8_t row = 0; row < 8; row++) {
+        char line[9] = {};
+        for (uint8_t col = 0; col < 8; col++) {
+            line[col] = graphic[row * 8 + col] == 1 ? '#' : '.';
+        }
+        TEST_ASSERT_EQUAL_STRING(row >= 1 && row <= 5 ? rows[row - 1] : "........", line);
+    }
+}
+
+void test_text_glyphs_fit_and_look_as_agreed(void)
+{
+    static const char* const kWi[5] = {
+        "#...#.#.",
+        "#...#.#.",
+        "#.#.#.#.",
+        "#.#.#.#.",
+        ".#.#..#.",
+    };
+    assertTextLooksLike("WI", kWi);
+    static const char* const kFi[5] = {
+        ".###.#..",
+        ".#...#..",
+        ".##..#..",
+        ".#...#..",
+        ".#...#..",
+    };
+    assertTextLooksLike("FI", kFi);
+    static const char* const kNo[5] = {
+        "#..#.###",
+        "##.#.#.#",
+        "#.##.#.#",
+        "#..#.#.#",
+        "#..#.###",
+    };
+    assertTextLooksLike("NO", kNo);
+    static const char* const kTen[5] = {
+        ".#..###.",
+        "##..#.#.",
+        ".#..#.#.",
+        ".#..#.#.",
+        "###.###.",
+    };
+    assertTextLooksLike("10", kTen);
 }
