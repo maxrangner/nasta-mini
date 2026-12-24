@@ -54,10 +54,14 @@ add_host_test(nasta_mini_system_manager_host_integration_tests
     SOURCES
         main/system_manager_host_integration_tests_main.cpp
         ../components/system_manager/system_manager.cpp
+        ../components/system_manager/screen_policy.cpp
         ../components/system_manager/test/system_manager_host_integration_test.cpp
+        ../components/event_log/boot_history.cpp
+        support/event_log_stub.cpp
     INCLUDE_DIRS
         support
         ../components/common
+        ../components/event_log
         ../components/display
         ../components/system_manager
         ../components/button_driver
@@ -72,4 +76,59 @@ add_host_test(nasta_mini_display_unit_tests
         support
         ../components/common
         ../components/display
+)
+
+add_host_test(nasta_mini_event_log_unit_tests
+    SOURCES
+        main/event_log_unit_tests_main.cpp
+        ../components/event_log/test/event_log_unit_test.cpp
+        ../components/event_log/log_record.cpp
+        ../components/event_log/log_ring.cpp
+        ../components/event_log/log_queue.cpp
+        ../components/event_log/log_text.cpp
+    INCLUDE_DIRS
+        ../components/event_log
+)
+
+add_host_test(nasta_mini_connection_policy_unit_tests
+    SOURCES
+        main/connection_policy_unit_tests_main.cpp
+        ../components/network_manager/test/connection_policy_unit_test.cpp
+        ../components/network_manager/connection_policy.cpp
+        ../components/network_manager/test/connection_machine_unit_test.cpp
+        ../components/network_manager/connection_machine.cpp
+        ../components/event_log/test/boot_history_unit_test.cpp
+        ../components/event_log/boot_history.cpp
+    INCLUDE_DIRS
+        ../components/network_manager
+        ../components/event_log
+        ../components/common
+)
+
+add_host_test(nasta_mini_screen_unit_tests
+    SOURCES
+        main/screen_unit_tests_main.cpp
+        ../components/system_manager/screen_policy.cpp
+        ../components/system_manager/test/screen_policy_unit_test.cpp
+        ../components/button_driver/test/button_press_unit_test.cpp
+    INCLUDE_DIRS
+        support
+        ../components/common
+        ../components/system_manager
+        ../components/button_driver
+)
+
+add_host_test(nasta_mini_portal_unit_tests
+    SOURCES
+        main/portal_unit_tests_main.cpp
+        ../components/network_manager/portal_http.cpp
+        ../components/network_manager/test/portal_http_unit_test.cpp
+        ../components/network_manager/setup_api.cpp
+        ../components/network_manager/test/setup_api_unit_test.cpp
+        ../components/network_manager/stop_list.cpp
+        ../components/network_manager/test/stop_list_unit_test.cpp
+        ../components/common/utils.cpp
+    INCLUDE_DIRS
+        ../components/network_manager
+        ../components/common
 )

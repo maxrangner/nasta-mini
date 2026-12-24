@@ -12,7 +12,7 @@ const char* TAG = "main";
 
 extern "C" void app_main(void)
 {
-    ESP_LOGI(TAG, "Nästa Mini - Booting firmware version %d", kFirmwareVersion);
+    ESP_LOGI(TAG, "Nästa Mini - Booting firmware version %s", kFirmwareVersion);
     systemInit();
 
     static Queues queues = {

@@ -4,6 +4,7 @@
 
 #include "display.h"
 #include "system_manager.h"
+#include "event_log.h"
 
 static constexpr UBaseType_t kHostQueueCapacity = 10;
 static constexpr size_t kHostQueueItemSize =
@@ -24,6 +25,10 @@ static SystemManager* system_manager = nullptr;
 static Display test_display {};
 static DisplayState last_display_state {};
 static DisplayAnimation last_animation = DisplayAnimation::NONE;
+static TickType_t fake_tick = 0;
+static bool save_settings_result = true;
+extern BootSummary g_stub_boots[8];
+extern size_t g_stub_boot_count;
 
 struct SystemManagerHostTestAccess {
     static void startRuntime(SystemManager& system_manager) {
@@ -36,6 +41,22 @@ struct SystemManagerHostTestAccess {
 
     static DisplayState buildDisplayState(const SystemManager& system_manager) {
         return system_manager.buildDisplayState();
+    }
+
+    static void updateScreen(SystemManager& system_manager) {
+        system_manager.updateScreen(xTaskGetTickCount());
+    }
+
+    static void retryPendingRequest(SystemManager& system_manager) {
+        system_manager.retryPendingRequest();
+    }
+
+    static void checkSetupTimeout(SystemManager& system_manager) {
+        system_manager.checkSetupTimeout(xTaskGetTickCount());
+    }
+
+    static void checkLeaveSetup(SystemManager& system_manager) {
+        system_manager.checkLeaveSetup(xTaskGetTickCount());
     }
 };
 
@@ -79,8 +100,31 @@ static void sendNetworkState(const NetworkState& network_state) {
     SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
 }
 
+static void sendSystemEvent(SystemEventType type) {
+    SystemEvent system_event {};
+    system_event.type = type;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+}
+
 static DisplayState currentDisplayState() {
+    SystemManagerHostTestAccess::updateScreen(*system_manager);
     return SystemManagerHostTestAccess::buildDisplayState(*system_manager);
+}
+
+static void advanceMs(uint32_t ms) {
+    fake_tick += pdMS_TO_TICKS(ms);
+}
+
+static void drainNetworkQueue() {
+    NetworkCommand command {};
+    while (xQueueReceive(test_queues.network_in_queue, &command, 0) == pdTRUE) {
+    }
+}
+
+static void restartSystemManager() {
+    delete system_manager;
+    system_manager = new SystemManager(&test_queues, &test_display);
+    system_manager->init();
 }
 
 static void deleteQueues(Queues* queues) {
@@ -105,6 +149,9 @@ void setUp(void)
     test_queues = makeQueues();
     last_display_state = DisplayState {};
     last_animation = DisplayAnimation::NONE;
+    fake_tick = 0;
+    save_settings_result = true;
+    g_stub_boot_count = 0;
     test_display = Display {};
     system_manager = new SystemManager(&test_queues, &test_display);
     system_manager->init();
@@ -189,7 +236,7 @@ BaseType_t xTaskCreatePinnedToCore(
 }
 
 TickType_t xTaskGetTickCount(void) {
-    return 0;
+    return fake_tick;
 }
 
 void vTaskDelayUntil(TickType_t* previous_wake_time, TickType_t time_increment) {
@@ -208,6 +255,7 @@ extern "C" void button_init(const button_cfg_t* cfg, button_t* button_handle) {
     button_handle->gpio_num = cfg->gpio_num;
     button_handle->pressed_level = false;
     button_handle->current_edge = false;
+    button_handle->short_press_max = cfg->short_press_max;
     button_handle->long_press_dur = cfg->long_press_dur;
     button_handle->btn_callback = cfg->btn_callback;
     button_handle->user_data = cfg->user_data;
@@ -224,9 +272,17 @@ bool loadDeviceSettings(DeviceSettings* settings) {
     return true;
 }
 
+bool loadStateValue(const char*, uint32_t*) {
+    return false;
+}
+
+bool saveStateValue(const char*, uint32_t) {
+    return true;
+}
+
 bool saveDeviceSettings(const DeviceSettings& settings) {
     (void)settings;
-    return true;
+    return save_settings_result;
 }
 
 void Display::init() {
@@ -331,24 +387,140 @@ void test_system_manager_enters_connected_state_when_network_is_ready_with_no_de
     );
 }
 
-void test_system_manager_enters_api_error_state_when_network_reports_api_error(void)
+void test_system_manager_shows_question_then_cross_as_data_gets_old(void)
 {
     NetworkState network_state {};
-    network_state.status = NetworkStatus::API_ERROR;
-
+    network_state.status = NetworkStatus::DEPARTURES;
+    network_state.has_fetched = true;
+    network_state.last_fetch_ok_tick = fake_tick;
+    network_state.problem = ProblemArea::DATA;
+    network_state.problem_code = 31;
+    network_state.departures.directions[0].count = 1;
     sendNetworkState(network_state);
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
+
+    advanceMs(30 * 1000);
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::PROBLEM, display_state.system_state);
+    TEST_ASSERT_EQUAL(ProblemSymbol::QUESTION, display_state.problem_symbol);
+    TEST_ASSERT_EQUAL(ProblemWord::SL, display_state.problem_word);
+    TEST_ASSERT_EQUAL_UINT8(31, display_state.problem_code);
+
+    advanceMs(10 * 60 * 1000);
+    TEST_ASSERT_EQUAL(ProblemSymbol::CROSS, currentDisplayState().problem_symbol);
+}
+
+void test_system_manager_short_press_on_a_problem_shows_the_code(void)
+{
+    NetworkState network_state {};
+    network_state.status = NetworkStatus::CONNECTING;
+    network_state.problem = ProblemArea::SETUP_NEEDED;
+    network_state.problem_code = 41;
+    sendNetworkState(network_state);
+    TEST_ASSERT_EQUAL(ProblemSymbol::BANG, currentDisplayState().problem_symbol);
+
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    TEST_ASSERT_EQUAL(DisplayAnimation::SHOW_CODE, last_animation);
+}
+
+void test_system_manager_short_press_in_setup_cancels_when_settings_exist(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
+}
+
+void test_system_manager_short_press_in_setup_without_settings_does_nothing(void)
+{
+    loaded_settings_stub = makeSetupModeSettings();
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
+}
+
+void test_system_manager_repeated_crashes_show_bang_until_setup_opens(void)
+{
+    for (size_t i = 0; i < 3; i++) {
+        g_stub_boots[i].reset_reason = 4;   // panic
+        g_stub_boots[i].prev_uptime_s = 60;
+    }
+    g_stub_boot_count = 3;
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
 
     DisplayState display_state = currentDisplayState();
-    TEST_ASSERT_EQUAL_INT(
-        static_cast<int>(SystemState::API_ERROR),
-        static_cast<int>(display_state.system_state)
-    );
+    TEST_ASSERT_EQUAL(ProblemSymbol::BANG, display_state.problem_symbol);
+    TEST_ASSERT_EQUAL_UINT8(53, display_state.problem_code);
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
+}
+
+void test_system_manager_failed_save_shows_cross_52(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    save_settings_result = false;
+
+    SystemEvent system_event {};
+    system_event.type = SystemEventType::SETUP_CONFIG;
+    strcpy(system_event.setup_config.wifi.ssid, "Home");
+    strcpy(system_event.setup_config.wifi.password, "password1");
+    system_event.setup_config.site.site_id = 9192;
+    system_event.setup_config.startup_direction = 1;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::PROBLEM, display_state.system_state);
+    TEST_ASSERT_EQUAL(ProblemSymbol::CROSS, display_state.problem_symbol);
+    TEST_ASSERT_EQUAL_UINT8(52, display_state.problem_code);
+}
+
+void test_system_manager_hold_fill_grows_from_half_a_second(void)
+{
+    sendSystemEvent(SystemEventType::BUTTON_DOWN);
+    advanceMs(400);
+    TEST_ASSERT_EQUAL_UINT8(0, currentDisplayState().hold_rows);
+    advanceMs(100);
+    TEST_ASSERT_EQUAL_UINT8(1, currentDisplayState().hold_rows);
+    advanceMs(2500);
+    TEST_ASSERT_EQUAL_UINT8(8, currentDisplayState().hold_rows);
+
+    sendSystemEvent(SystemEventType::BUTTON_CANCEL);
+    TEST_ASSERT_EQUAL_UINT8(0, currentDisplayState().hold_rows);
+}
+
+void test_system_manager_retries_a_mode_request_the_queue_refused(void)
+{
+    NetworkCommand filler {};
+    while (xQueueSend(test_queues.network_in_queue, &filler, 0) == pdTRUE) {
+    }
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    SystemManagerHostTestAccess::retryPendingRequest(*system_manager);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+
+    SystemManagerHostTestAccess::retryPendingRequest(*system_manager);
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
 }
 
 void test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures(void)
 {
     NetworkState network_state {};
     network_state.status = NetworkStatus::NO_DEPARTURES;
+    network_state.has_fetched = true;
 
     sendNetworkState(network_state);
 
@@ -363,6 +535,7 @@ void test_system_manager_enters_departures_state_when_network_has_departures(voi
 {
     NetworkState network_state {};
     network_state.status = NetworkStatus::DEPARTURES;
+    network_state.has_fetched = true;
     network_state.departures.directions[0].count = 1;
     memcpy(
         network_state.departures.directions[0].departures[0].display,
@@ -388,7 +561,7 @@ void test_system_manager_enters_departures_state_when_network_has_departures(voi
 void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(void)
 {
     SystemEvent system_event {};
-    system_event.type = SystemEventType::TOGGLE_DIRECTION;
+    system_event.type = SystemEventType::SHORT_PRESS;
 
     SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
 
@@ -407,7 +580,7 @@ void test_system_manager_flips_arrow_mapping_when_setting_is_on(void)
     system_manager->init();
 
     SystemEvent system_event {};
-    system_event.type = SystemEventType::TOGGLE_DIRECTION;
+    system_event.type = SystemEventType::SHORT_PRESS;
 
     SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
 
@@ -415,4 +588,193 @@ void test_system_manager_flips_arrow_mapping_when_setting_is_on(void)
         static_cast<int>(DisplayAnimation::DIRECTION_LEFT),
         static_cast<int>(last_animation)
     );
+}
+
+void test_system_manager_setup_times_out_after_10_min_only_with_settings(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+
+    advanceMs(10 * 60 * 1000 - 100);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+
+    advanceMs(100);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+}
+
+void test_system_manager_setup_without_settings_never_times_out(void)
+{
+    loaded_settings_stub = makeSetupModeSettings();
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    advanceMs(24 * 60 * 60 * 1000);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
+}
+
+static void sendSetupCode(const char* code) {
+    SystemEvent system_event {};
+    system_event.type = SystemEventType::SHOW_SETUP_CODE;
+    strcpy(system_event.setup_code, code);
+    SystemManagerHostTestAccess::handleEvent(*system_manager, system_event);
+}
+
+void test_system_manager_shows_the_setup_code_only_in_setup(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::SETUP, display_state.system_state);
+    TEST_ASSERT_EQUAL_STRING("01234567", display_state.setup_code);
+
+    // Leaving setup forgets it.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    TEST_ASSERT_EQUAL_STRING("", currentDisplayState().setup_code);
+}
+
+void test_system_manager_lockout_with_settings_goes_back_to_departures(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    drainNetworkQueue();
+
+    NetworkState network_state {};
+    network_state.status = NetworkStatus::SETUP_LOCKED;
+    sendNetworkState(network_state);
+
+    TEST_ASSERT_EQUAL(DisplayAnimation::LOCKOUT, last_animation);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
+}
+
+void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void)
+{
+    loaded_settings_stub = makeSetupModeSettings();
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    drainNetworkQueue();
+
+    NetworkState network_state {};
+    network_state.status = NetworkStatus::SETUP_LOCKED;
+    sendNetworkState(network_state);
+
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(ProblemSymbol::BANG, display_state.problem_symbol);
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_SETUP_MODE, command.type);
+}
+
+static SystemEvent makeSaveEvent(uint32_t request_id) {
+    SystemEvent system_event {};
+    system_event.type = SystemEventType::SETUP_CONFIG;
+    system_event.request_id = request_id;
+    strcpy(system_event.setup_config.wifi.ssid, "Home");
+    strcpy(system_event.setup_config.wifi.password, "password1");
+    system_event.setup_config.site.site_id = 9192;
+    system_event.setup_config.startup_direction = 1;
+    return system_event;
+}
+
+void test_system_manager_save_answers_the_page_then_leaves_setup(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(7));
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::SAVE_RESULT, command.type);
+    TEST_ASSERT_EQUAL_UINT32(7, command.request_id);
+    TEST_ASSERT_TRUE(command.ok);
+
+    // Setup stays open a moment so the page can show "saved".
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    advanceMs(1900);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    advanceMs(100);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+}
+
+void test_system_manager_failed_save_is_reported_to_the_page(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+    save_settings_result = false;
+
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(8));
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::SAVE_RESULT, command.type);
+    TEST_ASSERT_FALSE(command.ok);
+    advanceMs(5000);
+    SystemManagerHostTestAccess::checkLeaveSetup(*system_manager);
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+}
+
+void test_system_manager_display_preview_rolls_back_unless_saved(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    SystemEvent preview {};
+    preview.type = SystemEventType::PREVIEW_DISPLAY;
+    preview.preview_brightness = DisplayBrightness::LOW;
+    preview.preview_rotate_180 = true;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, preview);
+
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(DisplayBrightness::LOW, display_state.brightness);
+    TEST_ASSERT_TRUE(display_state.rotate_display_180);
+
+    // Cancel: back to the saved values.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(DisplayBrightness::HIGH, display_state.brightness);
+    TEST_ASSERT_FALSE(display_state.rotate_display_180);
+}
+
+void test_system_manager_holding_the_button_in_setup_keeps_the_code(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    drainNetworkQueue();
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL_STRING("01234567", currentDisplayState().setup_code);
+}
+
+void test_system_manager_failed_save_clears_when_setup_is_cancelled(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+    save_settings_result = false;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(9));
+    drainNetworkQueue();
+    TEST_ASSERT_EQUAL_UINT8(52, currentDisplayState().problem_code);
+
+    // A short press still cancels setup, and `x` 52 goes with it.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, display_state.system_state);
+    TEST_ASSERT_EQUAL_UINT8(0, display_state.problem_code);
 }

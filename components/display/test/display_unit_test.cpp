@@ -4,6 +4,7 @@
 
 #include "display.h"
 #include "led_matrix.h"
+#include "matrix_graphics.h"
 
 enum class RenderKind : uint8_t {
     NONE,
@@ -15,9 +16,14 @@ enum class RenderKind : uint8_t {
     DEPARTURE_MINUTES,
     DEPARTURE_CLOCK,
     DEPARTURE_UNKNOWN,
-    NO_DEPARTURES,
-    API_ERROR,
-    NETWORK_ERROR,
+    SLEEPING,
+    QUESTION,
+    CROSS,
+    BANG,
+    CHECK,
+    TEXT,
+    HOLD_FILL,
+    START_MARKER,
     DIRECTION_LEFT,
     DIRECTION_RIGHT
 };
@@ -31,6 +37,8 @@ struct RenderCall {
     uint8_t red = 0;
     uint8_t green = 0;
     uint8_t blue = 0;
+    uint8_t rows = 0;
+    uint8_t bar_leds = 0;
 };
 
 static Display display_under_test {};
@@ -113,19 +121,54 @@ void LedMatrix::showDepartureUnknown() {
     last_render.kind = RenderKind::DEPARTURE_UNKNOWN;
 }
 
-void LedMatrix::showNoDepartures() {
+void LedMatrix::showSleeping(uint32_t frame) {
     clearLastRender();
-    last_render.kind = RenderKind::NO_DEPARTURES;
+    last_render.kind = RenderKind::SLEEPING;
+    last_render.frame = frame;
 }
 
-void LedMatrix::showApiError() {
+void LedMatrix::showQuestion(uint32_t frame) {
     clearLastRender();
-    last_render.kind = RenderKind::API_ERROR;
+    last_render.kind = RenderKind::QUESTION;
+    last_render.frame = frame;
 }
 
-void LedMatrix::showNetworkError() {
+void LedMatrix::showCross() {
     clearLastRender();
-    last_render.kind = RenderKind::NETWORK_ERROR;
+    last_render.kind = RenderKind::CROSS;
+}
+
+void LedMatrix::showBang(uint32_t frame) {
+    clearLastRender();
+    last_render.kind = RenderKind::BANG;
+    last_render.frame = frame;
+}
+
+void LedMatrix::showCheck() {
+    clearLastRender();
+    last_render.kind = RenderKind::CHECK;
+}
+
+void LedMatrix::showText(const char* text, uint8_t r, uint8_t g, uint8_t b, uint8_t bar_leds) {
+    clearLastRender();
+    last_render.kind = RenderKind::TEXT;
+    memcpy(last_render.text, text, 2);
+    last_render.text[2] = '\0';
+    last_render.bar_leds = bar_leds;
+    last_render.red = r;
+    last_render.green = g;
+    last_render.blue = b;
+}
+
+void LedMatrix::showStartMarker() {
+    clearLastRender();
+    last_render.kind = RenderKind::START_MARKER;
+}
+
+void LedMatrix::showHoldFill(uint8_t rows) {
+    clearLastRender();
+    last_render.kind = RenderKind::HOLD_FILL;
+    last_render.rows = rows;
 }
 
 void LedMatrix::showDirectionLeft() {
@@ -418,4 +461,207 @@ void test_display_shows_no_departures_for_empty_selected_direction(void)
         static_cast<int>(RenderKind::DEPARTURE_UNKNOWN),
         static_cast<int>(last_render.kind)
     );
+}
+
+static DisplayState problemState(ProblemSymbol symbol, ProblemWord word, uint8_t code) {
+    DisplayState state {};
+    state.system_state = SystemState::PROBLEM;
+    state.problem_symbol = symbol;
+    state.problem_word = word;
+    state.problem_code = code;
+    return state;
+}
+
+static void runFrames(uint32_t count) {
+    for (uint32_t i = 0; i < count; i++) {
+        display_under_test.update();
+    }
+}
+
+void test_display_problem_sequence_symbol_5_s_then_words_1_s_each(void)
+{
+    display_under_test.setState(problemState(ProblemSymbol::CROSS, ProblemWord::WIFI, 12));
+
+    runFrames(kProblemSymbolFrames);
+    TEST_ASSERT_EQUAL(RenderKind::CROSS, last_render.kind);
+    TEST_ASSERT_EQUAL_UINT8(kDisplayBrightnessHighValue, last_render.brightness);
+
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+    TEST_ASSERT_EQUAL_STRING("NO", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(0, last_render.green);   // red like the `x`
+
+    runFrames(kProblemWordFrames);
+    TEST_ASSERT_EQUAL_STRING("WI", last_render.text);
+    runFrames(kProblemWordFrames);
+    TEST_ASSERT_EQUAL_STRING("FI", last_render.text);
+    runFrames(kProblemWordFrames);
+    TEST_ASSERT_EQUAL(RenderKind::CROSS, last_render.kind);
+}
+
+void test_display_problem_sequence_texts(void)
+{
+    char code[3];
+    TEST_ASSERT_NULL(problemSequenceText(ProblemSymbol::QUESTION, ProblemWord::SL, 31, 0, code));
+    TEST_ASSERT_EQUAL_STRING("SL", problemSequenceText(ProblemSymbol::QUESTION, ProblemWord::SL, 31,
+                                                       kProblemSymbolFrames, code));
+    TEST_ASSERT_NULL(problemSequenceText(ProblemSymbol::QUESTION, ProblemWord::SL, 31,
+                                         kProblemSymbolFrames + kProblemWordFrames, code));
+    TEST_ASSERT_EQUAL_STRING("NO", problemSequenceText(ProblemSymbol::CROSS, ProblemWord::SL, 31,
+                                                       kProblemSymbolFrames, code));
+    TEST_ASSERT_EQUAL_STRING("51", problemSequenceText(ProblemSymbol::CROSS, ProblemWord::CODE, 51,
+                                                       kProblemSymbolFrames, code));
+    TEST_ASSERT_EQUAL_STRING("07", problemSequenceText(ProblemSymbol::CROSS, ProblemWord::CODE, 7,
+                                                       kProblemSymbolFrames, code));
+    // `!` has no words.
+    TEST_ASSERT_NULL(problemSequenceText(ProblemSymbol::BANG, ProblemWord::NONE, 41,
+                                         kProblemSymbolFrames, code));
+}
+
+void test_display_question_is_yellow_words(void)
+{
+    display_under_test.setState(problemState(ProblemSymbol::QUESTION, ProblemWord::WIFI, 11));
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::QUESTION, last_render.kind);
+    runFrames(kProblemSymbolFrames);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+    TEST_ASSERT_EQUAL_STRING("WI", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(kDisplayBrightnessHighValue, last_render.red);
+    TEST_ASSERT_EQUAL_UINT8(kDisplayBrightnessHighValue, last_render.green);
+}
+
+void test_display_new_message_starts_from_its_symbol(void)
+{
+    display_under_test.setState(problemState(ProblemSymbol::QUESTION, ProblemWord::SL, 31));
+    runFrames(kProblemSymbolFrames + 1);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+
+    display_under_test.setState(problemState(ProblemSymbol::QUESTION, ProblemWord::WIFI, 12));
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::QUESTION, last_render.kind);
+}
+
+void test_display_bang_sleeping_and_check(void)
+{
+    display_under_test.setState(problemState(ProblemSymbol::BANG, ProblemWord::NONE, 41));
+    runFrames(kProblemSymbolFrames + 5);
+    TEST_ASSERT_EQUAL(RenderKind::BANG, last_render.kind);
+
+    DisplayState state {};
+    state.system_state = SystemState::NO_DEPARTURES;
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::SLEEPING, last_render.kind);
+
+    state.system_state = SystemState::RECOVERED;
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::CHECK, last_render.kind);
+}
+
+void test_display_show_code_animation_lasts_3_s(void)
+{
+    display_under_test.setState(problemState(ProblemSymbol::BANG, ProblemWord::NONE, 43));
+    display_under_test.playAnimation(DisplayAnimation::SHOW_CODE);
+    runFrames(30);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+    TEST_ASSERT_EQUAL_STRING("43", last_render.text);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::BANG, last_render.kind);
+}
+
+void test_display_hold_fill_covers_everything(void)
+{
+    DisplayState state = problemState(ProblemSymbol::CROSS, ProblemWord::SL, 31);
+    state.hold_rows = 3;
+    display_under_test.setState(state);
+    display_under_test.playAnimation(DisplayAnimation::DIRECTION_LEFT);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::HOLD_FILL, last_render.kind);
+    TEST_ASSERT_EQUAL_UINT8(3, last_render.rows);
+}
+
+void test_display_setup_code_cycles_marker_then_pairs(void)
+{
+    DisplayState state {};
+    state.system_state = SystemState::SETUP;
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::SETUP, last_render.kind);   // no code yet: pattern
+
+    strcpy(state.setup_code, "12345678");
+    display_under_test.setState(state);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::START_MARKER, last_render.kind);
+    runFrames(kSetupCodeSlotFrames);
+    TEST_ASSERT_EQUAL(RenderKind::TEXT, last_render.kind);
+    TEST_ASSERT_EQUAL_STRING("12", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(2, last_render.bar_leds);
+    TEST_ASSERT_EQUAL_UINT8(last_render.red, last_render.blue);   // white
+    runFrames(kSetupCodeSlotFrames * 3);
+    TEST_ASSERT_EQUAL_STRING("78", last_render.text);
+    TEST_ASSERT_EQUAL_UINT8(8, last_render.bar_leds);   // full at the last pair
+    runFrames(kSetupCodeSlotFrames);
+    TEST_ASSERT_EQUAL(RenderKind::START_MARKER, last_render.kind);
+}
+
+void test_display_lockout_shows_cross_for_3_s(void)
+{
+    DisplayState state {};
+    state.system_state = SystemState::CONNECTING;
+    display_under_test.setState(state);
+    display_under_test.playAnimation(DisplayAnimation::LOCKOUT);
+    runFrames(30);
+    TEST_ASSERT_EQUAL(RenderKind::CROSS, last_render.kind);
+    runFrames(1);
+    TEST_ASSERT_EQUAL(RenderKind::CONNECTING, last_render.kind);
+}
+
+// Draws the text and compares rows 1-5; the other rows stay free.
+static void assertTextLooksLike(const char* text, const char* const rows[5]) {
+    uint8_t graphic[64] = {};
+    drawTextGraphic(text, graphic);
+    for (uint8_t row = 0; row < 8; row++) {
+        char line[9] = {};
+        for (uint8_t col = 0; col < 8; col++) {
+            line[col] = graphic[row * 8 + col] == 1 ? '#' : '.';
+        }
+        TEST_ASSERT_EQUAL_STRING(row >= 1 && row <= 5 ? rows[row - 1] : "........", line);
+    }
+}
+
+void test_text_glyphs_fit_and_look_as_agreed(void)
+{
+    static const char* const kWi[5] = {
+        "#...#.#.",
+        "#...#.#.",
+        "#.#.#.#.",
+        "#.#.#.#.",
+        ".#.#..#.",
+    };
+    assertTextLooksLike("WI", kWi);
+    static const char* const kFi[5] = {
+        ".###.#..",
+        ".#...#..",
+        ".##..#..",
+        ".#...#..",
+        ".#...#..",
+    };
+    assertTextLooksLike("FI", kFi);
+    static const char* const kNo[5] = {
+        "#..#.###",
+        "##.#.#.#",
+        "#.##.#.#",
+        "#..#.#.#",
+        "#..#.###",
+    };
+    assertTextLooksLike("NO", kNo);
+    static const char* const kTen[5] = {
+        ".#..###.",
+        "##..#.#.",
+        ".#..#.#.",
+        ".#..#.#.",
+        "###.###.",
+    };
+    assertTextLooksLike("10", kTen);
 }

@@ -16,44 +16,74 @@
   <img src="docs/images/product_shot_head_on.png" width="300" alt="Nästa Mini showing next departure" />
 </p>
 
-The <i>Nästa Mini</i> built around an ESP32-S3 with an 8×8 RGB LED matrix and a single push button on the back. Run through the setup portal once, and from then on it just sits there showing your next departure in a color that does the thinking for you.
+The <i>Nästa Mini</i> built around an ESP32-S3 with an 8×8 RGB LED matrix and a single push button on the back. Run through the setup page once, and from then on it just sits there showing your next departure in a color that does the thinking for you.
 
 | Color | Meaning |
 |---|---|
-| ![](https://img.shields.io/badge/-red-ff2200?style=flat-square) | means you're already too late.
-| ![](https://img.shields.io/badge/-orange-ff8800?style=flat-square) | means hurry up.
-| ![](https://img.shields.io/badge/-green-00cc44?style=flat-square) or ![](https://img.shields.io/badge/-white-ffffff?style=flat-square) |  means relax, take your time.
+| ![](https://img.shields.io/badge/-green-00cc44?style=flat-square) or ![](https://img.shields.io/badge/-white-ffffff?style=flat-square) |  means relax, take your time
+| ![](https://img.shields.io/badge/-orange-ff8800?style=flat-square) | means hurry up
+| ![](https://img.shields.io/badge/-red-ff2200?style=flat-square) | means you're already too late
 
-It only shows one direction at a time, but switching is easy: a short button press toggles between direction 1 and direction 2. Use one to glance at your own commute out, and the other to keep an eye on when someone else is due to arrive.
 
-A long press drops you into setup mode.
+It only shows one direction at a time, but switching is easy: a short press of the button toggles between the two directions (an arrow shows which one). Use one to glance at your own commute out, and the other to keep an eye on when someone else is due to arrive.
+
+Hold the button to open setup: the display fills up from the bottom, and once it's full (about 3 seconds) let go.
 
 ## Setup
 
-On first boot (or after a long button press), the device opens its own Wi-Fi access point called `nasta-mini-setup`. Connect to it and a captive portal should pop up on its own. If your phone or laptop is being stubborn about it, just open `http://setup.nasta-mini/` in a browser yourself. From there you can set:
+On first boot, or after holding the button, the box opens its own Wi-Fi network and shows a **setup code** on the display: a white `>`, then four pairs of digits, with a bar at the bottom that is full at the last pair. Those eight digits are the network's password.
 
-- Your Wi-Fi credentials
-- The SL site ID for your stop
-- A transport mode filter (any, metro, train, bus, tram)
-- Walk time in minutes (sets up when the color gradient is triggered)
-- Brightness, startup direction, and display orientation
+1. On your phone, open the Wi-Fi settings and pick the network called `Nasta Mini XXXX http://4.3.2.1` (`XXXX` changes every time).
+2. Type the eight digits from the display.
+3. The setup page opens by itself. If it doesn't, open `http://4.3.2.1` in a browser.
 
-Don't know your stop's SL site ID off the top of your head? Nobody does. Look it up in Trafiklab's SL stop data tools and grab the numeric `site_id`.
+The page walks you through it:
+
+- **Wi-Fi**: pick your network from the list, type the password, and test it. The page tells you if the password is wrong or the network can't be found, before anything is saved.
+- **Stop**: search for your stop by name. The first time, the box downloads SL's list of stops (a few seconds).
+- **Direction**: the box looks up the next departures, so you choose by destination ("towards Slussen") instead of "direction 1".
+- **Walk time**: how many minutes it takes you to get to the stop. The page shows the colours you'll see.
+- **Advanced**: transport filter (any, metro, train, bus, tram), brightness and rotation. Brightness and rotation show on the box right away.
+
+Setup networks use WPA3, so your phone needs to support it (most phones from 2019 on do). After three wrong codes the setup network closes; hold the button again to get a new code.
+
+A short press while in setup cancels it. If the box already has settings, setup also closes by itself after 10 minutes without use. Without settings it stays open until you've finished.
+
+The setup page also has **Diagnostics** (a log you can copy or download when asking for help; it never contains passwords) and **Erase everything**.
 
 ## Display states
 
-The matrix talks to you in color and the occasional symbol. Here's the full vocabulary:
+The matrix talks to you in colour and the occasional symbol. Here's the full vocabulary:
 
 | &nbsp; | State | Meaning |
 |:---:|---|---|
 | ![](https://placehold.co/14x14/dddddd/dddddd.png) | Boot animation | Starting up |
-| ![](https://placehold.co/14x14/ff2200/ff2200.png)![](https://placehold.co/14x14/ff8800/ff8800.png)![](https://placehold.co/14x14/ffdd00/ffdd00.png)![](https://placehold.co/14x14/00cc44/00cc44.png)![](https://placehold.co/14x14/0066ff/0066ff.png)![](https://placehold.co/14x14/9900cc/9900cc.png) | Color wheel | Connecting to Wi-Fi |
-| ![](https://placehold.co/14x14/33bb55/33bb55.png) | Green "OK" | Connected, waiting for first data |
-| ![](https://placehold.co/14x14/888888/888888.png) | Pulsating white animation | Setup mode |
-| ![](https://placehold.co/14x14/ff0000/ff0000.png)![](https://placehold.co/14x14/ff3300/ff3300.png)![](https://placehold.co/14x14/ff8800/ff8800.png)![](https://placehold.co/14x14/aacc00/aacc00.png)![](https://placehold.co/14x14/00cc44/00cc44.png)![](https://placehold.co/14x14/dddddd/dddddd.png) | Color ramp | Departure in N minutes. Color reflects urgency |
-| ![](https://placehold.co/14x14/ffcc00/ffcc00.png) | Yellow `?` | No departures available |
-| ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `?` | API error |
-| ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `x` | Network error |
+| ![](https://placehold.co/14x14/ff2200/ff2200.png)![](https://placehold.co/14x14/ff8800/ff8800.png)![](https://placehold.co/14x14/ffdd00/ffdd00.png)![](https://placehold.co/14x14/00cc44/00cc44.png)![](https://placehold.co/14x14/0066ff/0066ff.png)![](https://placehold.co/14x14/9900cc/9900cc.png) | Colour wheel | Connecting to Wi-Fi |
+| ![](https://placehold.co/14x14/33bb55/33bb55.png) | Green "OK" | Connected, waiting for the first data |
+| ![](https://placehold.co/14x14/ff0000/ff0000.png)![](https://placehold.co/14x14/ff3300/ff3300.png)![](https://placehold.co/14x14/ff8800/ff8800.png)![](https://placehold.co/14x14/aacc00/aacc00.png)![](https://placehold.co/14x14/00cc44/00cc44.png)![](https://placehold.co/14x14/dddddd/dddddd.png) | Colour ramp | Departure in N minutes. Colour reflects urgency |
+| ![](https://placehold.co/14x14/0066ff/0066ff.png) | Blue Z z | No departures right now. Nothing is wrong |
+| ![](https://placehold.co/14x14/ffcc00/ffcc00.png) | Yellow `?`, then `WI` `FI` or `SL` | A problem for the last 30 s to 10 min. It usually fixes itself |
+| ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `x`, then `NO` `WI` `FI` or `NO` `SL` | Down for over 10 minutes |
+| ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `!` that hops | Open setup; the setup page says why |
+| ![](https://placehold.co/14x14/33bb55/33bb55.png) | Green check | A problem just cleared |
+| ![](https://placehold.co/14x14/dddddd/dddddd.png) | White `>` and digit pairs | Setup mode: the setup code |
+| ![](https://placehold.co/14x14/888888/888888.png) | Pulsing white | Setup mode, starting up |
+
+`WI FI` means the box can't reach your Wi-Fi; `SL` means it has Wi-Fi but no departure data (internet or SL). A departure number is only shown while the data is fresh (under 30 seconds old), so a number on the display is never a guess.
+
+### Error codes
+
+On a problem, a short press shows a two-digit code for 3 seconds. The first digit is the area:
+
+| Code | Meaning |
+|---|---|
+| 11 / 12 / 13 | Wi-Fi: router not found / signal lost / connection failed |
+| 21 / 22 / 23 | Internet: name lookup failed / can't connect / timeout |
+| 31 / 32 / 33 / 34 | SL: server error / too many requests / unreadable data / response too large |
+| 41 / 42 / 43 | Settings: Wi-Fi password rejected / network never found / stop not found |
+| 51 / 52 / 53 | Device: out of memory / storage failure / repeated restarts |
+
+The box never gives up on Wi-Fi by itself: if the router is off, it keeps trying (more slowly over time) and picks up again when it's back.
 
 ## Hardware
 
@@ -78,7 +108,7 @@ This product is based on information retrieved from [Trafiklab.se](https://www.t
 
 ## Building
 
-Tested with ESP-IDF `v5.5.3` for target `esp32s3`.
+Tested with ESP-IDF `v5.5.4` for target `esp32s3`.
 
 Open an ESP-IDF shell and build/flash like you would any other ESP-IDF project:
 
@@ -86,6 +116,16 @@ Open an ESP-IDF shell and build/flash like you would any other ESP-IDF project:
 idf.py set-target esp32s3
 idf.py build
 idf.py -p <PORT> flash monitor
+```
+
+Updating a box from 1.0.0: flash over USB as above. The settings are kept. Don't run `erase-flash`, which wipes them.
+
+Host tests (no board needed):
+
+```sh
+cmake -S test -B test/build -G Ninja
+cmake --build test/build
+ctest --test-dir test/build --output-on-failure
 ```
 
 Thanks for reading, now go catch your ride!

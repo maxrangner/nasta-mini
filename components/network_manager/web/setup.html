@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nästa Mini setup</title>
+<style>
+:root {
+  --bg: #eef3f7; --bg-accent: #d7e5f2; --card: #ffffff; --card-border: #d8e1e8;
+  --text: #14212b; --muted: #5c6b76; --accent: #0f6d95; --accent-contrast: #ffffff;
+  --input-bg: #f8fbfd; --input-border: #c6d2db; --danger: #b53d32; --success: #1f7a4f;
+  --radius: 20px; --shadow: 0 18px 48px rgba(20, 33, 43, 0.12); --max-width: 520px;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; font-family: Arial, Helvetica, sans-serif; color: var(--text);
+  background: radial-gradient(circle at top, var(--bg-accent), transparent 40%),
+              linear-gradient(180deg, #f7fafc 0%, var(--bg) 100%);
+  padding: 20px 14px 28px;
+}
+.shell { max-width: var(--max-width); margin: 0 auto; }
+.card { background: var(--card); border: 1px solid var(--card-border); border-radius: var(--radius);
+        box-shadow: var(--shadow); overflow: hidden; margin-bottom: 18px; }
+.hero, .content { padding: 22px; }
+.hero { border-bottom: 1px solid var(--card-border); }
+.badge { display: inline-block; padding: 6px 10px; border-radius: 999px; background: rgba(15, 109, 149, 0.1);
+         color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+h1 { margin: 14px 0 10px; font-size: 30px; line-height: 1.05; }
+h2 { margin: 0 0 10px; font-size: 18px; }
+.step-number { color: var(--accent); margin-right: 6px; }
+p { margin: 0; color: var(--muted); line-height: 1.5; }
+.field { margin-top: 14px; }
+label { display: block; margin-bottom: 6px; font-weight: 700; }
+.hint { display: block; margin-top: 6px; color: var(--muted); font-size: 14px; }
+input, select, button { width: 100%; border-radius: 14px; border: 1px solid var(--input-border);
+                        background: var(--input-bg); color: var(--text); font: inherit; }
+input, select { padding: 13px 14px; }
+input:focus, select:focus, button:focus { outline: none; border-color: var(--accent);
+                                          box-shadow: 0 0 0 4px rgba(15, 109, 149, 0.14); }
+.password-wrap { position: relative; }
+.password-wrap input { padding-right: 92px; }
+.toggle { position: absolute; top: 50%; right: 8px; width: auto; margin: 0; padding: 8px 12px;
+          transform: translateY(-50%); border-radius: 10px; background: #fff; font-size: 14px; font-weight: 700; }
+.primary, .secondary, .danger { margin-top: 12px; padding: 14px 16px; font-weight: 700; cursor: pointer; }
+.primary { background: var(--accent); color: var(--accent-contrast); border: 0; }
+.secondary { background: #fff; color: var(--accent); border: 1px solid var(--accent); }
+.danger { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+button[disabled] { opacity: 0.6; cursor: default; }
+.list { margin: 10px 0 0; padding: 0; list-style: none; border: 1px solid var(--input-border); border-radius: 14px;
+        overflow: hidden; }
+.list li { padding: 12px 14px; border-top: 1px solid var(--input-border); cursor: pointer; display: flex;
+           justify-content: space-between; gap: 10px; }
+.list li:first-child { border-top: 0; }
+.list li.selected { background: rgba(15, 109, 149, 0.12); font-weight: 700; }
+.list .meta { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.status { border-left: 4px solid var(--accent); padding-left: 12px; margin-top: 12px; }
+.status.success { border-left-color: var(--success); }
+.status.error { border-left-color: var(--danger); }
+.progress { height: 10px; border-radius: 5px; background: var(--input-border); margin-top: 10px; overflow: hidden; }
+.progress div { height: 100%; width: 0; background: var(--accent); transition: width 0.3s; }
+.ramp { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.ramp span { min-width: 38px; padding: 8px 0; text-align: center; border-radius: 8px; background: #14212b;
+             font-weight: 700; font-family: monospace; }
+details summary { cursor: pointer; font-weight: 700; margin-top: 6px; }
+textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace; font-size: 12px; }
+.row { display: flex; gap: 10px; }
+.row button { flex: 1; }
+.legal-note { margin-top: 16px; font-size: 12px; line-height: 1.6; }
+.link { color: var(--accent); font-weight: 700; text-decoration: none; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="card">
+    <div class="hero">
+      <span class="badge">Setup mode</span>
+      <h1>Nästa Mini</h1>
+      <p>Connect Wi-Fi and choose a stop for live departures.</p>
+      <p class="status error" id="problem" hidden></p>
+      <p class="status error" id="error" hidden></p>
+    </div>
+  </div>
+
+  <!-- 1. Wi-Fi -->
+  <div class="card" id="step-wifi" hidden>
+    <div class="content">
+      <h2><span class="step-number">1</span>Wi-Fi</h2>
+      <p id="scan-status">Looking for networks…</p>
+      <ul class="list" id="networks"></ul>
+      <button class="secondary" type="button" id="scan-button">Search again</button>
+      <div class="field">
+        <label for="ssid">Wi-Fi name</label>
+        <input id="ssid" maxlength="32" placeholder="Pick above or type" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="password">Wi-Fi password</label>
+        <div class="password-wrap">
+          <input id="password" type="password" maxlength="64" autocomplete="off">
+          <button class="toggle" type="button" id="toggle-password">Show</button>
+        </div>
+        <span class="hint" id="password-hint">Leave empty for an open network.</span>
+      </div>
+      <button class="primary" type="button" id="test-button">Test Wi-Fi</button>
+      <p class="status" id="test-status" hidden></p>
+      <button class="secondary" type="button" id="skip-test" hidden>Continue without a working test</button>
+    </div>
+  </div>
+
+  <!-- 2. Stop -->
+  <div class="card" id="step-stop" hidden>
+    <div class="content">
+      <h2><span class="step-number">2</span>Stop</h2>
+      <div id="stops-download" hidden>
+        <p id="stops-status">Getting SL's list of stops…</p>
+        <div class="progress"><div id="stops-progress"></div></div>
+        <button class="secondary" type="button" id="stops-retry" hidden>Try again</button>
+      </div>
+      <div class="field" id="stop-search" hidden>
+        <label for="stop-query">Search for your stop</label>
+        <input id="stop-query" placeholder="For example Slussen" autocomplete="off">
+        <ul class="list" id="stop-results" hidden></ul>
+      </div>
+      <p class="status success" id="stop-chosen" hidden></p>
+      <div class="field">
+        <details id="site-manual">
+          <summary>Enter the SL site id instead</summary>
+          <input id="site_id" type="number" min="1" inputmode="numeric" placeholder="Example: 9192">
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Direction -->
+  <div class="card" id="step-direction" hidden>
+    <div class="content">
+      <h2><span class="step-number">3</span>Direction</h2>
+      <p id="direction-status">Checking the next departures…</p>
+      <div class="field">
+        <label for="direction">Show first</label>
+        <select id="direction">
+          <option value="1">Direction 1</option>
+          <option value="2">Direction 2</option>
+        </select>
+        <span class="hint">A short button press switches direction.</span>
+      </div>
+      <div class="field">
+        <label for="left-direction">Which way is to your left?</label>
+        <select id="left-direction">
+          <option value="1">Direction 1</option>
+          <option value="2">Direction 2</option>
+        </select>
+        <span class="hint">The box shows an arrow pointing that way when you switch.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Walk time -->
+  <div class="card" id="step-walk" hidden>
+    <div class="content">
+      <h2><span class="step-number">4</span>Walk time</h2>
+      <div class="field">
+        <label for="walk_time">Minutes to walk to the stop</label>
+        <input id="walk_time" type="number" min="0" max="255" inputmode="numeric">
+        <span class="hint">Departures you can't reach in time turn red. Colours on the box:</span>
+      </div>
+      <div class="ramp" id="ramp"></div>
+    </div>
+  </div>
+
+  <!-- 5. Advanced and save -->
+  <div class="card" id="step-save" hidden>
+    <div class="content">
+      <details>
+        <summary>Advanced</summary>
+        <div class="field">
+          <label for="transport">Only this kind of transport</label>
+          <select id="transport">
+            <option value="">Any</option>
+            <option value="METRO">Metro</option>
+            <option value="TRAIN">Train</option>
+            <option value="BUS">Bus</option>
+            <option value="TRAM">Tram</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="brightness">Brightness</label>
+          <select id="brightness">
+            <option value="low">Low</option>
+            <option value="high">High</option>
+          </select>
+          <span class="hint">Shown on the box right away.</span>
+        </div>
+        <div class="field">
+          <label for="rotate_display">Display rotation</label>
+          <select id="rotate_display">
+            <option value="normal">Normal</option>
+            <option value="rotated">Rotated 180°</option>
+          </select>
+          <span class="hint">Rotate 180° if the box is mounted upside-down.</span>
+        </div>
+      </details>
+      <button class="primary" type="button" id="save-button">Save</button>
+      <p class="status" id="save-status" hidden></p>
+    </div>
+  </div>
+
+  <!-- Diagnostics and erase -->
+  <div class="card" id="maintenance" hidden>
+    <div class="content">
+      <details>
+        <summary>Diagnostics</summary>
+        <p class="hint">A log of what the box did, to share when asking for help. No passwords.</p>
+        <div class="row">
+          <button class="secondary" type="button" id="diag-copy">Copy</button>
+          <button class="secondary" type="button" id="diag-download">Download</button>
+        </div>
+        <textarea id="diag-text" readonly hidden></textarea>
+      </details>
+      <details>
+        <summary>Erase everything</summary>
+        <p class="hint">Removes Wi-Fi, stop, settings and logs. The box restarts in setup mode.</p>
+        <button class="danger" type="button" id="reset-button">Erase everything</button>
+        <p class="status success" id="reset-done" hidden>Erased. The box is restarting.</p>
+      </details>
+      <p class="legal-note">This product is based on information retrieved from <a class="link" href="https://www.trafiklab.se/">Trafiklab.se</a>.</p>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var token = '';
+  var saved = {};
+  var status = {};
+  var wifiOk = false;
+  var chosenSite = 0;
+  var previewSite = 0;
+  var waitingForSave = 0;
+  var pollTimer = null;
+  var searchTimer = null;
+
+  var problems = {
+    41: 'The Wi-Fi password was rejected. Check the Wi-Fi name and password.',
+    42: 'The Wi-Fi network was never found. Check the Wi-Fi name.',
+    43: 'SL does not know this stop. Choose the stop again.',
+    53: 'The box restarted several times because of a fault. Download the diagnostics below if you ask for help.'
+  };
+  var testTexts = {
+    running: 'Testing…',
+    connected: 'Connected.',
+    wrong_password: 'Wrong password.',
+    not_found: 'Network not found. Is the box within reach of it?',
+    no_answer: 'The network did not answer. Try again, or move the box closer.'
+  };
+
+  function show(id, visible) { $(id).hidden = !visible; }
+  function setStatus(id, text, kind) {
+    var element = $(id);
+    element.textContent = text;
+    element.className = 'status' + (kind ? ' ' + kind : '');
+    element.hidden = !text;
+  }
+  function showError(text) { setStatus('error', text, 'error'); }
+
+  function request(method, url, body) {
+    var options = { method: method, headers: { 'X-Setup-Token': token } };
+    if (body !== undefined) {
+      options.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      options.body = body;
+    }
+    return fetch(url, options).then(function (response) {
+      if (!response.ok) { throw new Error('HTTP ' + response.status); }
+      var type = response.headers.get('Content-Type') || '';
+      return type.indexOf('json') >= 0 ? response.json() : response.text();
+    });
+  }
+  function form(values) { return new URLSearchParams(values).toString(); }
+
+  // Polls only while something runs, so a forgotten page doesn't keep setup open.
+  function busy() {
+    return status.scan === 'running' || status.test === 'running' || status.stops === 'running' ||
+           status.preview === 'running' || waitingForSave !== 0;
+  }
+  function poll() {
+    if (pollTimer) { return; }
+    pollTimer = setTimeout(function () {
+      pollTimer = null;
+      request('GET', '/api/status').then(function (next) {
+        status = next;
+        render();
+        if (busy()) { poll(); }
+      }).catch(function () { poll(); });
+    }, 800);
+  }
+
+  // ---- 1. Wi-Fi ----
+  function updatePasswordHint() {
+    var same = $('ssid').value === saved.ssid && saved.has_password;
+    $('password-hint').textContent = same
+      ? 'Saved password kept. Type a new one only to change it.'
+      : 'Leave empty for an open network.';
+  }
+  function renderNetworks() {
+    var list = $('networks');
+    list.textContent = '';
+    (status.networks || []).forEach(function (network) {
+      var item = document.createElement('li');
+      var name = document.createElement('span');
+      name.textContent = network.ssid;
+      var meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = (network.rssi > -60 ? 'strong' : network.rssi > -75 ? 'good' : 'weak') +
+                         (network.secure ? '' : ', open');
+      item.appendChild(name);
+      item.appendChild(meta);
+      if (network.ssid === $('ssid').value) { item.className = 'selected'; }
+      item.addEventListener('click', function () {
+        $('ssid').value = network.ssid;
+        updatePasswordHint();
+        renderNetworks();
+        $('password').focus();
+      });
+      list.appendChild(item);
+    });
+    $('scan-status').textContent = status.scan === 'running' ? 'Looking for networks…'
+      : status.scan === 'failed' ? 'Search failed. Try again.'
+      : (status.networks || []).length ? 'Pick your network:' : 'No networks found.';
+  }
+  function renderTest() {
+    var text = testTexts[status.test] || '';
+    setStatus('test-status', text, status.test === 'connected' ? 'success' : status.test === 'running' ? '' : 'error');
+    $('test-button').disabled = status.test === 'running';
+    show('skip-test', ['wrong_password', 'not_found', 'no_answer'].indexOf(status.test) >= 0);
+    if (status.test === 'connected' && !wifiOk) {
+      wifiOk = true;
+      showStopStep();
+    }
+  }
+
+  // ---- 2. Stop ----
+  function showStopStep() {
+    show('step-stop', true);
+    if (status.stops_count > 0) {
+      show('stop-search', true);
+    } else if (wifiOk && status.stops !== 'running') {
+      request('POST', '/api/stops/download', '').then(function () { status.stops = 'running'; render(); poll(); });
+    }
+    if (chosenSite) { showLaterSteps(); }
+  }
+  function renderStops() {
+    var downloading = status.stops === 'running';
+    var failed = status.stops === 'failed' && !status.stops_count;
+    show('stops-download', downloading || failed);
+    $('stops-progress').style.width = (status.stops_percent || 0) + '%';
+    $('stops-status').textContent = failed ? 'Could not get the list of stops.' : 'Getting SL\'s list of stops…';
+    show('stops-retry', failed && wifiOk);
+    show('stop-search', status.stops_count > 0);
+  }
+  function search() {
+    var query = $('stop-query').value.trim();
+    if (query.length < 2) { show('stop-results', false); return; }
+    request('GET', '/api/stops?' + form({ q: query })).then(function (result) {
+      var list = $('stop-results');
+      list.textContent = '';
+      result.stops.forEach(function (stop) {
+        var item = document.createElement('li');
+        var name = document.createElement('span');
+        name.textContent = stop.name;
+        var meta = document.createElement('span');
+        meta.className = 'meta';
+        meta.textContent = stop.note || ('id ' + stop.id);
+        item.appendChild(name);
+        item.appendChild(meta);
+        item.addEventListener('click', function () { chooseStop(stop.id, stop.name + (stop.note ? ' (' + stop.note + ')' : '')); });
+        list.appendChild(item);
+      });
+      show('stop-results', result.stops.length > 0);
+    });
+  }
+  function chooseStop(id, label) {
+    chosenSite = id;
+    $('site_id').value = id;
+    setStatus('stop-chosen', label, 'success');
+    show('stop-results', false);
+    showLaterSteps();
+  }
+  function showLaterSteps() {
+    ['step-direction', 'step-walk', 'step-save'].forEach(function (id) { show(id, true); });
+    if (wifiOk && chosenSite && previewSite !== chosenSite) {
+      previewSite = chosenSite;
+      request('POST', '/api/preview', form({ site_id: chosenSite })).then(function () {
+        status.preview = 'running'; render(); poll();
+      });
+    }
+    renderDirections();
+  }
+
+  // ---- 3. Direction ----
+  function directionLabel(index) {
+    var direction = (status.directions || [])[index - 1];
+    if (status.preview === 'done' && status.preview_site === chosenSite && direction && direction.destination) {
+      return 'Towards ' + direction.destination + ' (next: ' + direction.display + ')';
+    }
+    return 'Direction ' + index;
+  }
+  function renderDirections() {
+    ['direction', 'left-direction'].forEach(function (id) {
+      var select = $(id);
+      select.options[0].textContent = directionLabel(1);
+      select.options[1].textContent = directionLabel(2);
+    });
+    $('direction-status').textContent = status.preview === 'running' ? 'Checking the next departures…'
+      : status.preview === 'done' && status.preview_site === chosenSite ? 'The next departures from this stop:'
+      : 'Choose by direction number.';
+  }
+
+  // ---- 4. Walk time: the same colours as the box ----
+  function rampColour(minutes, walk) {
+    var levels = [[5, 0, 0], [5, 1, 0], [4, 2, 0], [1, 5, 0], [0, 5, 0], [5, 5, 5]];
+    var offset = minutes <= walk ? 0 : Math.min(minutes - walk, levels.length - 1);
+    var c = levels[offset];
+    return 'rgb(' + c[0] * 51 + ',' + c[1] * 51 + ',' + c[2] * 51 + ')';
+  }
+  function renderRamp() {
+    var walk = Math.max(0, parseInt($('walk_time').value, 10) || 0);
+    var ramp = $('ramp');
+    ramp.textContent = '';
+    for (var minutes = Math.max(0, walk - 1); minutes <= walk + 6; minutes++) {
+      var cell = document.createElement('span');
+      cell.textContent = minutes;
+      cell.style.color = rampColour(minutes, walk);
+      ramp.appendChild(cell);
+    }
+  }
+
+  // ---- 5. Save ----
+  function renderSave() {
+    if (!waitingForSave || status.save_id !== waitingForSave) { return; }
+    if (status.save === 'done') {
+      waitingForSave = 0;
+      setStatus('save-status', 'Saved. The box is starting with the new settings. You can close this page.', 'success');
+    } else if (status.save === 'failed') {
+      waitingForSave = 0;
+      $('save-button').disabled = false;
+      setStatus('save-status', 'The box could not save the settings. Try again.', 'error');
+    }
+  }
+  function save() {
+    var site = parseInt($('site_id').value, 10) || chosenSite;
+    if (!$('ssid').value) { showError('Choose a Wi-Fi network first.'); return; }
+    if (!site) { showError('Choose a stop first.'); return; }
+    showError('');
+    var direction = $('direction').value;
+    $('save-button').disabled = true;
+    setStatus('save-status', 'Saving…', '');
+    request('POST', '/api/save', form({
+      ssid: $('ssid').value,
+      password: $('password').value,
+      site_id: site,
+      transport: $('transport').value,
+      direction: direction,
+      walk_time: Math.max(0, Math.min(255, parseInt($('walk_time').value, 10) || 0)),
+      brightness: $('brightness').value,
+      arrow_direction: $('left-direction').value === '1' ? 'normal' : 'flipped',
+      rotate_display: $('rotate_display').value
+    })).then(function (reply) {
+      waitingForSave = reply.id;
+      poll();
+    }).catch(function () {
+      $('save-button').disabled = false;
+      setStatus('save-status', 'The settings were not saved. Check the fields and try again.', 'error');
+    });
+  }
+
+  function render() {
+    renderNetworks();
+    renderTest();
+    renderStops();
+    renderDirections();
+    renderSave();
+  }
+
+  // ---- Start ----
+  request('GET', '/api/state').then(function (state) {
+    token = state.token;
+    saved = state;
+    $('ssid').value = state.ssid;
+    $('walk_time').value = state.walk_time;
+    $('transport').value = state.transport;
+    $('brightness').value = state.brightness;
+    $('rotate_display').value = state.rotate;
+    $('direction').value = String(state.direction);
+    $('left-direction').value = state.arrows === 'flipped' ? '2' : '1';
+    if (state.site_id) {
+      chosenSite = state.site_id;
+      $('site_id').value = state.site_id;
+      setStatus('stop-chosen', 'Current stop: id ' + state.site_id, 'success');
+    }
+    if (problems[state.failure]) { setStatus('problem', problems[state.failure], 'error'); }
+    updatePasswordHint();
+    renderRamp();
+    show('step-wifi', true);
+    show('maintenance', true);
+    return request('GET', '/api/status');
+  }).then(function (next) {
+    status = next;
+    render();
+    if (status.stops_count > 0 || chosenSite) { showStopStep(); }
+    if (busy()) { poll(); }
+  }).catch(function () {
+    showError('Could not reach the box. Reload the page.');
+  });
+
+  $('ssid').addEventListener('input', function () { updatePasswordHint(); renderNetworks(); });
+  $('toggle-password').addEventListener('click', function () {
+    var hidden = $('password').type === 'password';
+    $('password').type = hidden ? 'text' : 'password';
+    this.textContent = hidden ? 'Hide' : 'Show';
+  });
+  $('scan-button').addEventListener('click', function () {
+    request('POST', '/api/scan', '').then(function () { status.scan = 'running'; render(); poll(); });
+  });
+  $('test-button').addEventListener('click', function () {
+    if (!$('ssid').value) { showError('Choose a Wi-Fi network first.'); return; }
+    showError('');
+    wifiOk = false;
+    request('POST', '/api/test', form({ ssid: $('ssid').value, password: $('password').value }))
+      .then(function () { status.test = 'running'; render(); poll(); })
+      .catch(function () { showError('The test could not start. Try again.'); });
+  });
+  $('skip-test').addEventListener('click', function () { showStopStep(); showLaterSteps(); });
+  $('stops-retry').addEventListener('click', function () {
+    request('POST', '/api/stops/download', '').then(function () { status.stops = 'running'; render(); poll(); });
+  });
+  $('stop-query').addEventListener('input', function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(search, 300);
+  });
+  $('site_id').addEventListener('change', function () {
+    var site = parseInt($('site_id').value, 10);
+    if (site > 0) { chooseStop(site, 'Stop id ' + site); }
+  });
+  $('walk_time').addEventListener('input', renderRamp);
+  ['brightness', 'rotate_display'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      request('POST', '/api/display', form({ brightness: $('brightness').value, rotate_display: $('rotate_display').value }));
+    });
+  });
+  $('save-button').addEventListener('click', save);
+
+  function loadDiagnostics() {
+    return request('GET', '/api/diagnostics').then(function (text) {
+      $('diag-text').value = text;
+      show('diag-text', true);
+      return text;
+    });
+  }
+  $('diag-copy').addEventListener('click', function () {
+    loadDiagnostics().then(function (text) {
+      var area = $('diag-text');
+      area.select();
+      if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text); }
+      else { document.execCommand('copy'); }
+    }).catch(function () { showError('Could not read the diagnostics.'); });
+  });
+  // A real address on the box: the pop-up browser fetches the file itself and
+  // can't read one made on the page.
+  $('diag-download').addEventListener('click', function () {
+    var link = document.createElement('a');
+    link.href = '/api/diagnostics?token=' + encodeURIComponent(token);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  });
+  $('reset-button').addEventListener('click', function () {
+    if (!confirm('Erase all settings and logs?')) { return; }
+    if (!confirm('Are you sure? This cannot be undone.')) { return; }
+    this.disabled = true;
+    request('POST', '/api/reset', form({ confirm: 'erase' })).then(function () {
+      show('reset-done', true);
+    }).catch(function () {
+      $('reset-button').disabled = false;
+      showError('Erasing failed. Try again.');
+    });
+  });
+})();
+</script>
+</body>
+</html>

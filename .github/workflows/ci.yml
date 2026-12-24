@@ -21,19 +21,6 @@ jobs:
       - name: Run host tests
         run: ctest --test-dir test/build --output-on-failure
 
-  # format:
-  #   runs-on: ubuntu-latest
-
-  #   steps:
-  #     - name: Checkout repository
-  #       uses: actions/checkout@v6
-
-  #     - name: Install clang-format
-  #       run: sudo apt-get update && sudo apt-get install -y clang-format
-
-  #     - name: Check formatting
-  #       run: git ls-files '*.c' '*.cpp' '*.h' '*.hpp' | xargs clang-format --dry-run --Werror
-
   build:
     runs-on: ubuntu-latest
     needs: host-tests
@@ -45,6 +32,6 @@ jobs:
       - name: Build firmware
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5.3
+          esp_idf_version: v5.5.4
           target: esp32s3
           command: idf.py build

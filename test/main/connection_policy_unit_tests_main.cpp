@@ -1,0 +1,64 @@
+#include "unity.h"
+
+void test_retry_schedule_is_immediate_then_5_10_30_then_60_forever(void);
+void test_wrong_password_on_never_connected_settings_needs_attempts_before_setup_needed(void);
+void test_settings_that_connected_before_never_show_setup_needed(void);
+void test_fetch_problem_codes(void);
+void test_problem_areas_follow_code_ranges(void);
+void test_settings_hash_tells_settings_apart_and_is_never_zero(void);
+void test_repeated_crashes_needs_three_fault_runs_within_an_hour(void);
+void test_wifi_test_outcome_names_the_problem(void);
+void test_machine_retries_immediately_then_after_5_s(void);
+void test_machine_link_up_and_lost_reconnects_at_once(void);
+void test_machine_synchronous_error_restarts_next_time(void);
+void test_machine_lost_event_is_caught_by_the_attempt_deadline(void);
+void test_machine_link_check_notices_a_lost_link(void);
+void test_machine_link_check_ignores_a_short_blip(void);
+void test_machine_associated_without_ip_disconnects_later(void);
+void test_machine_missed_got_ip_is_caught_by_the_check(void);
+void test_machine_no_ip_deadline_disconnects_and_ignores_its_own_event(void);
+void test_machine_lost_ip_disconnects_and_reconnects(void);
+void test_machine_never_gives_up(void);
+void test_machine_wrong_password_on_new_settings_shows_setup_needed(void);
+void test_machine_restart_after_setup_test_ignores_its_own_disconnect(void);
+void test_fetch_fail_recorded_when_it_starts_or_changes(void);
+void test_single_429_gets_its_own_small_record(void);
+
+void setUp(void)
+{
+}
+
+void tearDown(void)
+{
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+
+    RUN_TEST(test_retry_schedule_is_immediate_then_5_10_30_then_60_forever);
+    RUN_TEST(test_wrong_password_on_never_connected_settings_needs_attempts_before_setup_needed);
+    RUN_TEST(test_settings_that_connected_before_never_show_setup_needed);
+    RUN_TEST(test_fetch_problem_codes);
+    RUN_TEST(test_problem_areas_follow_code_ranges);
+    RUN_TEST(test_settings_hash_tells_settings_apart_and_is_never_zero);
+    RUN_TEST(test_repeated_crashes_needs_three_fault_runs_within_an_hour);
+    RUN_TEST(test_wifi_test_outcome_names_the_problem);
+    RUN_TEST(test_machine_retries_immediately_then_after_5_s);
+    RUN_TEST(test_machine_link_up_and_lost_reconnects_at_once);
+    RUN_TEST(test_machine_synchronous_error_restarts_next_time);
+    RUN_TEST(test_machine_lost_event_is_caught_by_the_attempt_deadline);
+    RUN_TEST(test_machine_link_check_notices_a_lost_link);
+    RUN_TEST(test_machine_link_check_ignores_a_short_blip);
+    RUN_TEST(test_machine_associated_without_ip_disconnects_later);
+    RUN_TEST(test_machine_missed_got_ip_is_caught_by_the_check);
+    RUN_TEST(test_machine_no_ip_deadline_disconnects_and_ignores_its_own_event);
+    RUN_TEST(test_machine_lost_ip_disconnects_and_reconnects);
+    RUN_TEST(test_machine_never_gives_up);
+    RUN_TEST(test_machine_wrong_password_on_new_settings_shows_setup_needed);
+    RUN_TEST(test_machine_restart_after_setup_test_ignores_its_own_disconnect);
+    RUN_TEST(test_fetch_fail_recorded_when_it_starts_or_changes);
+    RUN_TEST(test_single_429_gets_its_own_small_record);
+
+    return UNITY_END();
+}

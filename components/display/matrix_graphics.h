@@ -1,5 +1,6 @@
 #pragma once
 
+#include <initializer_list>
 #include <stdint.h>
 
 inline constexpr uint8_t kHeart[64] = {
@@ -448,3 +449,118 @@ inline constexpr const uint8_t* kNumbers[] = {
     kNum20, kNum21, kNum22, kNum23, kNum24, kNum25, kNum26, kNum27, kNum28, kNum29, kNum30
 };
 
+
+// ---- Error display (ERROR_DISPLAY.md). First drafts, to tune on the device. ----
+
+inline constexpr uint8_t kBang[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+inline constexpr uint8_t kCheck[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,1,
+    0,0,0,0,0,0,1,0,
+    0,0,0,0,0,1,0,0,
+    1,0,0,0,1,0,0,0,
+    0,1,0,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+// Z z: the z's move one row towards each other, then back.
+inline constexpr uint8_t kSleep1[64] = {
+    1,1,1,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,1,0,0,0,0,0,0,
+    1,1,1,1,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,1,1,1,
+    0,0,0,0,0,0,1,0,
+    0,0,0,0,0,1,1,1
+};
+
+inline constexpr uint8_t kSleep2[64] = {
+    0,0,0,0,0,0,0,0,
+    1,1,1,1,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,1,0,0,0,1,1,1,
+    1,1,1,1,0,0,1,0,
+    0,0,0,0,0,1,1,1,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0
+};
+
+// Start marker before the setup code (white).
+inline constexpr uint8_t kStartMarker[64] = {
+    0,0,0,0,0,0,0,0,
+    0,0,1,0,0,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,0,0,1,0,0,0,
+    0,0,0,0,0,1,0,0,
+    0,0,0,0,1,0,0,0,
+    0,0,0,1,0,0,0,0,
+    0,0,1,0,0,0,0,0
+};
+
+// Font for 2-letter frames and 00-99, 5 rows high. All digits are 3 wide, so
+// numbers don't move. The lowest bit of a row is the glyph's right column.
+struct FontGlyph {
+    char ch;
+    uint8_t width;
+    uint8_t rows[5];
+};
+
+inline constexpr FontGlyph kFont[] = {
+    {'0', 3, {0b111, 0b101, 0b101, 0b101, 0b111}},
+    {'1', 3, {0b010, 0b110, 0b010, 0b010, 0b111}},
+    {'2', 3, {0b111, 0b001, 0b111, 0b100, 0b111}},
+    {'3', 3, {0b111, 0b001, 0b111, 0b001, 0b111}},
+    {'4', 3, {0b101, 0b101, 0b111, 0b001, 0b001}},
+    {'5', 3, {0b111, 0b100, 0b111, 0b001, 0b111}},
+    {'6', 3, {0b111, 0b100, 0b111, 0b101, 0b111}},
+    {'7', 3, {0b111, 0b001, 0b001, 0b010, 0b010}},
+    {'8', 3, {0b111, 0b101, 0b111, 0b101, 0b111}},
+    {'9', 3, {0b111, 0b101, 0b111, 0b001, 0b111}},
+    {'F', 3, {0b111, 0b100, 0b110, 0b100, 0b100}},
+    {'I', 1, {0b1, 0b1, 0b1, 0b1, 0b1}},
+    {'L', 3, {0b100, 0b100, 0b100, 0b100, 0b111}},
+    {'N', 4, {0b1001, 0b1101, 0b1011, 0b1001, 0b1001}},
+    {'O', 3, {0b111, 0b101, 0b101, 0b101, 0b111}},
+    {'S', 3, {0b011, 0b100, 0b010, 0b001, 0b110}},
+    {'W', 5, {0b10001, 0b10001, 0b10101, 0b10101, 0b01010}},
+};
+
+inline const FontGlyph* fontGlyph(char ch) {
+    for (const FontGlyph& glyph : kFont) {
+        if (glyph.ch == ch) {
+            return &glyph;
+        }
+    }
+    return nullptr;
+}
+
+// Two characters centred on rows 1-5, one empty column between them.
+inline void drawTextGraphic(const char* text, uint8_t graphic[64]) {
+    const FontGlyph* first = text[0] != '\0' ? fontGlyph(text[0]) : nullptr;
+    const FontGlyph* second = first != nullptr ? fontGlyph(text[1]) : nullptr;
+    if (second == nullptr) return;
+
+    uint8_t left = (8 - (first->width + 1 + second->width)) / 2;
+    for (const FontGlyph* glyph : { first, second }) {
+        for (uint8_t row = 0; row < 5; row++) {
+            for (uint8_t col = 0; col < glyph->width; col++) {
+                if (glyph->rows[row] & (1 << (glyph->width - 1 - col))) {
+                    graphic[(row + 1) * 8 + left + col] = 1;
+                }
+            }
+        }
+        left += glyph->width + 1;
+    }
+}

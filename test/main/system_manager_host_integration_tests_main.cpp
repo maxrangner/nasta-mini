@@ -4,11 +4,28 @@ void test_system_manager_start_runtime_queues_start_normal_mode_when_loaded_sett
 void test_system_manager_start_runtime_queues_start_setup_mode_with_loaded_settings(void);
 void test_system_manager_enters_connecting_state_when_network_reports_connecting(void);
 void test_system_manager_enters_connected_state_when_network_is_ready_with_no_departures(void);
-void test_system_manager_enters_api_error_state_when_network_reports_api_error(void);
+void test_system_manager_shows_question_then_cross_as_data_gets_old(void);
+void test_system_manager_short_press_on_a_problem_shows_the_code(void);
+void test_system_manager_short_press_in_setup_cancels_when_settings_exist(void);
+void test_system_manager_short_press_in_setup_without_settings_does_nothing(void);
+void test_system_manager_repeated_crashes_show_bang_until_setup_opens(void);
+void test_system_manager_failed_save_shows_cross_52(void);
+void test_system_manager_hold_fill_grows_from_half_a_second(void);
+void test_system_manager_retries_a_mode_request_the_queue_refused(void);
 void test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures(void);
 void test_system_manager_enters_departures_state_when_network_has_departures(void);
 void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(void);
 void test_system_manager_flips_arrow_mapping_when_setting_is_on(void);
+void test_system_manager_setup_times_out_after_10_min_only_with_settings(void);
+void test_system_manager_setup_without_settings_never_times_out(void);
+void test_system_manager_shows_the_setup_code_only_in_setup(void);
+void test_system_manager_lockout_with_settings_goes_back_to_departures(void);
+void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void);
+void test_system_manager_save_answers_the_page_then_leaves_setup(void);
+void test_system_manager_failed_save_is_reported_to_the_page(void);
+void test_system_manager_display_preview_rolls_back_unless_saved(void);
+void test_system_manager_holding_the_button_in_setup_keeps_the_code(void);
+void test_system_manager_failed_save_clears_when_setup_is_cancelled(void);
 
 int main(void)
 {
@@ -18,11 +35,28 @@ int main(void)
     RUN_TEST(test_system_manager_start_runtime_queues_start_setup_mode_with_loaded_settings);
     RUN_TEST(test_system_manager_enters_connecting_state_when_network_reports_connecting);
     RUN_TEST(test_system_manager_enters_connected_state_when_network_is_ready_with_no_departures);
-    RUN_TEST(test_system_manager_enters_api_error_state_when_network_reports_api_error);
+    RUN_TEST(test_system_manager_shows_question_then_cross_as_data_gets_old);
+    RUN_TEST(test_system_manager_short_press_on_a_problem_shows_the_code);
+    RUN_TEST(test_system_manager_short_press_in_setup_cancels_when_settings_exist);
+    RUN_TEST(test_system_manager_short_press_in_setup_without_settings_does_nothing);
+    RUN_TEST(test_system_manager_repeated_crashes_show_bang_until_setup_opens);
+    RUN_TEST(test_system_manager_failed_save_shows_cross_52);
+    RUN_TEST(test_system_manager_hold_fill_grows_from_half_a_second);
+    RUN_TEST(test_system_manager_retries_a_mode_request_the_queue_refused);
     RUN_TEST(test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures);
     RUN_TEST(test_system_manager_enters_departures_state_when_network_has_departures);
     RUN_TEST(test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off);
     RUN_TEST(test_system_manager_flips_arrow_mapping_when_setting_is_on);
+    RUN_TEST(test_system_manager_setup_times_out_after_10_min_only_with_settings);
+    RUN_TEST(test_system_manager_setup_without_settings_never_times_out);
+    RUN_TEST(test_system_manager_shows_the_setup_code_only_in_setup);
+    RUN_TEST(test_system_manager_lockout_with_settings_goes_back_to_departures);
+    RUN_TEST(test_system_manager_lockout_without_settings_shows_bang_until_pressed);
+    RUN_TEST(test_system_manager_save_answers_the_page_then_leaves_setup);
+    RUN_TEST(test_system_manager_failed_save_is_reported_to_the_page);
+    RUN_TEST(test_system_manager_display_preview_rolls_back_unless_saved);
+    RUN_TEST(test_system_manager_holding_the_button_in_setup_keeps_the_code);
+    RUN_TEST(test_system_manager_failed_save_clears_when_setup_is_cancelled);
 
     return UNITY_END();
 }

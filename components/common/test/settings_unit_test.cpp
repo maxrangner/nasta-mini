@@ -91,3 +91,67 @@ void test_applySetupConfig_copies_arrow_flip_setting(void)
 
     TEST_ASSERT_TRUE(settings.flip_direction_arrows);
 }
+
+#include <cstddef>
+#include <cstring>
+
+// A settings blob exactly as firmware 1.0.0 (v7) wrote it to NVS.
+// New firmware must read it unchanged, or upgraded boxes drop into setup.
+void test_v7_settings_blob_from_1_0_0_still_loads(void)
+{
+    uint8_t blob[kDeviceSettingsV7Size] = {};
+    blob[0] = 7;                                    // version
+    memcpy(&blob[1], "HomeWifi", 8);                // wifi.ssid[33]
+    memcpy(&blob[34], "secret123", 9);              // wifi.password[65]
+    const uint32_t site_id = 9192;
+    memcpy(&blob[100], &site_id, sizeof(site_id));  // site.site_id
+    blob[104] = static_cast<uint8_t>(TransportMode::BUS);
+    blob[108] = 2;                                  // startup_direction
+    blob[109] = 0;                                  // setup.needs_setup
+    blob[110] = 4;                                  // walk_time_minutes
+    blob[111] = static_cast<uint8_t>(DisplayBrightness::LOW);
+    blob[112] = 1;                                  // flip_direction_arrows
+    blob[113] = 1;                                  // rotate_display_180
+
+    TEST_ASSERT_EQUAL_UINT(kDeviceSettingsV7Size, sizeof(DeviceSettings));
+
+    DeviceSettings settings {};
+    memcpy(&settings, blob, sizeof(blob));
+
+    TEST_ASSERT_EQUAL_UINT8(kDeviceSettingsVersion, settings.version);
+    TEST_ASSERT_EQUAL_STRING("HomeWifi", settings.wifi.ssid);
+    TEST_ASSERT_EQUAL_STRING("secret123", settings.wifi.password);
+    TEST_ASSERT_EQUAL_UINT32(9192, settings.site.site_id);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(TransportMode::BUS), static_cast<int>(settings.site.transport_filter));
+    TEST_ASSERT_EQUAL_UINT8(2, settings.startup_direction);
+    TEST_ASSERT_FALSE(settings.setup.needs_setup);
+    TEST_ASSERT_EQUAL_UINT8(4, settings.walk_time_minutes);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(DisplayBrightness::LOW), static_cast<int>(settings.brightness));
+    TEST_ASSERT_TRUE(settings.flip_direction_arrows);
+    TEST_ASSERT_TRUE(settings.rotate_display_180);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(BootMode::NORMAL), static_cast<int>(decideBootMode(settings)));
+}
+
+void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_network(void)
+{
+    DeviceSettings settings {};
+    strcpy(settings.wifi.ssid, "Home");
+    strcpy(settings.wifi.password, "secret123");
+
+    SetupConfig config {};
+    strcpy(config.wifi.ssid, "Home");
+    applySetupConfig(settings, config);
+    TEST_ASSERT_EQUAL_STRING("secret123", settings.wifi.password);
+
+    // A new password replaces it.
+    strcpy(config.wifi.password, "newpass99");
+    applySetupConfig(settings, config);
+    TEST_ASSERT_EQUAL_STRING("newpass99", settings.wifi.password);
+
+    // Another network with an empty field has no password.
+    SetupConfig other {};
+    strcpy(other.wifi.ssid, "Cafe");
+    applySetupConfig(settings, other);
+    TEST_ASSERT_EQUAL_STRING("Cafe", settings.wifi.ssid);
+    TEST_ASSERT_EQUAL_STRING("", settings.wifi.password);
+}

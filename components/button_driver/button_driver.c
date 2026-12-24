@@ -18,23 +18,22 @@ static void IRAM_ATTR button_isr(void *arg)
 void button_timer_cb(TimerHandle_t xTimer)
 {
     button_t* handle = (button_t*)pvTimerGetTimerID(xTimer);
-    button_event_t event;
 
     if ((handle->current_edge) == handle->pressed_level) {
+        if (handle->press_time != 0) {
+            return;
+        }
         handle->press_time = esp_timer_get_time();
+        handle->btn_callback(BTN_PRESS_START, handle->gpio_num, handle->user_data);
     } else {
         uint64_t now = esp_timer_get_time();
         if (handle->press_time == 0) {
             return;
         }
         uint64_t pressed_time = (now - handle->press_time) / 1000;
-        if (pressed_time >= handle->long_press_dur) {
-            event = BTN_LONG_PRESS;
-            handle->btn_callback(event, handle->gpio_num, handle->user_data);
-        } else {
-            event = BTN_SHORT_PRESS;
-            handle->btn_callback(event, handle->gpio_num, handle->user_data);
-        }
+        button_event_t event = button_classify_release(pressed_time, handle->short_press_max,
+                                                       handle->long_press_dur);
+        handle->btn_callback(event, handle->gpio_num, handle->user_data);
         handle->press_time = 0;
     }
 }
@@ -61,6 +60,7 @@ void button_init(const button_cfg_t* cfg, button_t* button_handle)
     button_handle->gpio_num = cfg->gpio_num;
     button_handle->pressed_level = cfg->hasPullup ? 0 : 1;
     button_handle->current_edge = (gpio_num_t)gpio_get_level(button_handle->gpio_num);
+    button_handle->short_press_max = cfg->short_press_max;
     button_handle->long_press_dur = cfg->long_press_dur;
     button_handle->btn_callback = cfg->btn_callback;
     button_handle->user_data = cfg->user_data;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <string.h>
 #include "types.h"
 
 static constexpr uint8_t kDeviceSettingsVersion = 7;
@@ -41,6 +42,10 @@ struct DeviceSettings {
     bool flip_direction_arrows = false;
     bool rotate_display_180 = false;
 };
+
+// Size of the v7 blob saved by firmware 1.0.0. Changing DeviceSettings would
+// make every upgraded box reject its saved settings and enter setup.
+static constexpr unsigned kDeviceSettingsV7Size = 116;
 
 struct SetupConfig {
     WifiSettings wifi {};
@@ -84,8 +89,17 @@ inline bool isValidSetupConfig(const SetupConfig& config) {
     return true;
 }
 
+// The setup page never gets the saved Wi-Fi password back, so an empty
+// password field means "keep the saved one" for the same network. For a
+// different network an empty field means it has no password.
 inline void applySetupConfig(DeviceSettings& settings, const SetupConfig& config) {
+    bool same_network = strncmp(settings.wifi.ssid, config.wifi.ssid, sizeof(settings.wifi.ssid)) == 0;
+    bool keep_password = config.wifi.password[0] == '\0' && same_network;
+    WifiSettings old_wifi = settings.wifi;
     settings.wifi = config.wifi;
+    if (keep_password) {
+        memcpy(settings.wifi.password, old_wifi.password, sizeof(settings.wifi.password));
+    }
     settings.site = config.site;
     settings.startup_direction = config.startup_direction;
     settings.setup.needs_setup = false;
