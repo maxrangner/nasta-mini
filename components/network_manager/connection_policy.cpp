@@ -18,6 +18,23 @@ uint32_t retryDelayMs(uint32_t failures) {
     }
 }
 
+uint32_t fetchRetryDelayMs(uint32_t failures) {
+    switch (failures) {
+        case 0:
+            return 0;
+        case 1:
+            return 5 * 1000;
+        case 2:
+            return 10 * 1000;
+        case 3:
+            return 20 * 1000;
+        case 4:
+            return 40 * 1000;
+        default:
+            return 60 * 1000;
+    }
+}
+
 // Wi-Fi disconnect reasons, from wifi_err_reason_t (esp_wifi_types_generic.h,
 // IDF 5.5). Named here so the rules stay host-testable without the IDF.
 static constexpr uint8_t kReasonAuthExpire = 2;
@@ -102,6 +119,7 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
         case FetchError::INCOMPLETE:
         case FetchError::EMPTY:
         case FetchError::BAD_JSON:
+        case FetchError::BAD_GZIP:
             return kCodeSlBadData;
         case FetchError::NONE:
             break;

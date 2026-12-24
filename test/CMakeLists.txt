@@ -133,13 +133,14 @@ add_host_test(nasta_mini_portal_unit_tests
         ../components/network_manager/test/stop_list_unit_test.cpp
         ../components/common/utils.cpp
         ../components/common/json_reader.cpp
+        ../components/common/crc32.cpp
     INCLUDE_DIRS
         ../components/network_manager
         ../components/common
 )
 
-# What SL sends: the JSON reader and the departures parser, against the real
-# replies in test/fixtures/sl.
+# What SL sends: the JSON reader, the departures parser and the gzip reading,
+# against the real replies in test/fixtures/sl.
 add_host_test(nasta_mini_sl_data_unit_tests
     SOURCES
         main/sl_data_unit_tests_main.cpp
@@ -148,7 +149,12 @@ add_host_test(nasta_mini_sl_data_unit_tests
         ../components/common/utils.cpp
         ../components/network_manager/departure_parser.cpp
         ../components/network_manager/test/departure_parser_unit_test.cpp
+        ../components/common/crc32.cpp
+        ../components/network_manager/gzip_stream.cpp
+        ../components/network_manager/test/gzip_stream_unit_test.cpp
+        support/test_inflate.cpp
     INCLUDE_DIRS
+        support
         ../components/network_manager
         ../components/common
 )

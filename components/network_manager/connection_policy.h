@@ -18,6 +18,13 @@ uint32_t retryDelayMs(uint32_t failures);
 static constexpr uint32_t kSettingsProblemAttempts = 3;
 static constexpr uint32_t kSettingsProblemMs = 60 * 1000;
 
+// After a failed SL fetch: try again after 5 s, then 10, 20, 40, then every
+// 60 s until one works. failures = failed fetches in a row, counting the one
+// that just failed. SL refuses some fetches (HTTP 429) even at a slow pace,
+// so the first retry is quick; asking faster when it keeps failing only
+// makes it worse.
+uint32_t fetchRetryDelayMs(uint32_t failures);
+
 // Classifies a Wi-Fi failure. ever_connected: these exact settings have
 // connected before (an upgraded box without the flag counts as yes).
 uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, uint32_t down_ms);

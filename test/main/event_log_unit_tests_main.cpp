@@ -15,6 +15,8 @@ void test_uptimeFromLogTail_uses_last_log_line(void);
 void test_describeRecord_explains_disconnect_without_secrets(void);
 void test_describeRecord_handles_long_crash_backtrace(void);
 void test_describeRecord_refused_fetch(void);
+void test_describeRecord_new_sl_connection(void);
+void test_describeRecord_gzip_off(void);
 void test_formatRecordLine_adds_boot_uptime_clock_and_repeats(void);
 
 void setUp(void)
@@ -44,6 +46,8 @@ int main(void)
     RUN_TEST(test_describeRecord_explains_disconnect_without_secrets);
     RUN_TEST(test_describeRecord_handles_long_crash_backtrace);
     RUN_TEST(test_describeRecord_refused_fetch);
+    RUN_TEST(test_describeRecord_new_sl_connection);
+    RUN_TEST(test_describeRecord_gzip_off);
     RUN_TEST(test_formatRecordLine_adds_boot_uptime_clock_and_repeats);
 
     return UNITY_END();

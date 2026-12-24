@@ -3,6 +3,7 @@
 void test_retry_schedule_is_immediate_then_5_10_30_then_60_forever(void);
 void test_wrong_password_on_never_connected_settings_needs_attempts_before_setup_needed(void);
 void test_settings_that_connected_before_never_show_setup_needed(void);
+void test_fetch_retry_waits_5_10_20_40_then_60_s(void);
 void test_fetch_problem_codes(void);
 void test_problem_areas_follow_code_ranges(void);
 void test_settings_hash_tells_settings_apart_and_is_never_zero(void);
@@ -39,6 +40,7 @@ int main(void)
     RUN_TEST(test_retry_schedule_is_immediate_then_5_10_30_then_60_forever);
     RUN_TEST(test_wrong_password_on_never_connected_settings_needs_attempts_before_setup_needed);
     RUN_TEST(test_settings_that_connected_before_never_show_setup_needed);
+    RUN_TEST(test_fetch_retry_waits_5_10_20_40_then_60_s);
     RUN_TEST(test_fetch_problem_codes);
     RUN_TEST(test_problem_areas_follow_code_ranges);
     RUN_TEST(test_settings_hash_tells_settings_apart_and_is_never_zero);

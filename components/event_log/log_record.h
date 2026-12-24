@@ -30,6 +30,8 @@ enum class RecordType : uint8_t {
     WIFI_GOT_IP = 20,
     WIFI_LOST_IP = 21,
     FETCH_REFUSED = 22,
+    SL_CONNECTION = 23,
+    GZIP_OFF = 24,
 };
 
 static constexpr uint8_t kRecordMarker = 0xA5;
@@ -100,6 +102,7 @@ enum class FetchError : uint8_t {
     INCOMPLETE,
     EMPTY,
     BAD_JSON,
+    BAD_GZIP,                 // a compressed reply didn't unpack or its check failed
 };
 
 struct FetchFailPayload {
@@ -115,6 +118,30 @@ struct FetchFailPayload {
 // record of its own; if the next fetch fails too, a FETCH_FAIL follows.
 struct FetchRefusedPayload {
     uint32_t free_internal;
+};
+
+// A new connection to SL was opened (it is kept open between fetches).
+struct SlConnectionPayload {
+    uint8_t cause;            // 0 first, 1 after a failed fetch, 2 SL had closed the old one, 3 other
+    uint8_t reserved;
+    uint16_t unrecorded;      // new connections since the last record that got no record of their own
+    uint32_t previous_requests;   // requests the connection before this one served
+    uint32_t previous_lifetime_s; // and how long it lasted
+    uint32_t free_internal;
+};
+
+// Compressed replies were turned off until the next restart.
+struct GzipOffPayload {
+    uint8_t reason;           // GzipOffReason
+    uint8_t reserved[3];
+    uint32_t body_size;       // compressed bytes received
+};
+
+enum class GzipOffReason : uint8_t {
+    UNPACK_FAILED = 0,
+    CHECK_FAILED = 1,         // the unpacked length or CRC-32 didn't match
+    NO_MEMORY = 2,
+    BAD_DATA = 3,             // unpacked and checked, but repeatedly not SL's JSON
 };
 
 struct FetchRecoveredPayload {

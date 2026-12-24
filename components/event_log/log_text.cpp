@@ -137,6 +137,8 @@ const char* recordTypeName(RecordType type) {
         case RecordType::LOG_DROPPED: return "log-dropped";
         case RecordType::WIFI_GOT_IP: return "wifi-got-ip";
         case RecordType::WIFI_LOST_IP: return "wifi-lost-ip";
+        case RecordType::SL_CONNECTION: return "sl-connection";
+        case RecordType::GZIP_OFF: return "gzip-off";
     }
     return "unknown";
 }
@@ -198,6 +200,7 @@ const char* fetchErrorName(uint8_t error) {
         case FetchError::INCOMPLETE: return "incomplete";
         case FetchError::EMPTY: return "empty";
         case FetchError::BAD_JSON: return "bad data";
+        case FetchError::BAD_GZIP: return "bad compressed data";
     }
     return "unknown";
 }
@@ -375,6 +378,39 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
             CountPayload p {};
             if (readPayload(record, &p)) {
                 snprintf(out, out_len, "%u log events dropped (queue full)", p.count);
+            }
+            break;
+        }
+        case RecordType::SL_CONNECTION: {
+            SlConnectionPayload p {};
+            static const char* const kCauses[] = {
+                "the first one", "after a failed fetch", "SL had closed the old one", "another address"
+            };
+            if (readPayload(record, &p)) {
+                int written = snprintf(out, out_len, "new connection to SL: %s", p.cause < 4 ? kCauses[p.cause] : "other");
+                if (p.previous_requests > 0 && written > 0 && static_cast<size_t>(written) < out_len) {
+                    written += snprintf(out + written, out_len - written, " (old one: %lu requests, opened %lu s ago)",
+                                        static_cast<unsigned long>(p.previous_requests),
+                                        static_cast<unsigned long>(p.previous_lifetime_s));
+                }
+                if (written > 0 && static_cast<size_t>(written) < out_len) {
+                    written += snprintf(out + written, out_len - written, ", free RAM %lu",
+                                        static_cast<unsigned long>(p.free_internal));
+                }
+                if (p.unrecorded > 0 && written > 0 && static_cast<size_t>(written) < out_len) {
+                    snprintf(out + written, out_len - written, ", %u more since the last note", p.unrecorded);
+                }
+            }
+            break;
+        }
+        case RecordType::GZIP_OFF: {
+            GzipOffPayload p {};
+            static const char* const kReasons[] = {
+                "unpacking failed", "length or CRC didn't match", "no memory", "bad data after unpacking"
+            };
+            if (readPayload(record, &p)) {
+                snprintf(out, out_len, "compressed replies off until restart: %s (%lu bytes)",
+                         p.reason < 4 ? kReasons[p.reason] : "other", static_cast<unsigned long>(p.body_size));
             }
             break;
         }

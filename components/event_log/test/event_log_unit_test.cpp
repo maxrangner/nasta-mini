@@ -399,3 +399,54 @@ void test_describeRecord_refused_fetch(void)
     describeRecord(record, text, sizeof(text));
     TEST_ASSERT_EQUAL_STRING("SL refused a fetch: HTTP 429, free RAM 123456", text);
 }
+
+void test_describeRecord_new_sl_connection(void)
+{
+    SlConnectionPayload payload {};
+    payload.cause = 2;
+    payload.previous_requests = 41;
+    payload.previous_lifetime_s = 815;
+    payload.free_internal = 201000;
+    Record record {};
+    makeRecord(&record, RecordType::SL_CONNECTION, &payload, sizeof(payload));
+    TEST_ASSERT_EQUAL_STRING("sl-connection", recordTypeName(RecordType::SL_CONNECTION));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING(
+        "new connection to SL: SL had closed the old one (old one: 41 requests, opened 815 s ago), free RAM 201000", text);
+
+    // The first one after start has no connection before it.
+    payload = {};
+    payload.free_internal = 190000;
+    makeRecord(&record, RecordType::SL_CONNECTION, &payload, sizeof(payload));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("new connection to SL: the first one, free RAM 190000", text);
+
+    // Many in a row share one record.
+    payload.cause = 1;
+    payload.unrecorded = 12;
+    makeRecord(&record, RecordType::SL_CONNECTION, &payload, sizeof(payload));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING(
+        "new connection to SL: after a failed fetch, free RAM 190000, 12 more since the last note", text);
+
+    char tiny[24];
+    describeRecord(record, tiny, sizeof(tiny));
+    TEST_ASSERT_TRUE(strlen(tiny) < sizeof(tiny));
+}
+
+void test_describeRecord_gzip_off(void)
+{
+    GzipOffPayload payload {};
+    payload.reason = static_cast<uint8_t>(GzipOffReason::CHECK_FAILED);
+    payload.body_size = 10108;
+    Record record {};
+    makeRecord(&record, RecordType::GZIP_OFF, &payload, sizeof(payload));
+    TEST_ASSERT_EQUAL_STRING("gzip-off", recordTypeName(RecordType::GZIP_OFF));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("compressed replies off until restart: length or CRC didn't match (10108 bytes)", text);
+    TEST_ASSERT_EQUAL_STRING("bad compressed data", fetchErrorName(static_cast<uint8_t>(FetchError::BAD_GZIP)));
+}

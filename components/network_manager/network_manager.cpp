@@ -164,12 +164,8 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
         ESP_LOGW(TAG, "Failed to build API URL from settings");
     }
 
-    http_cfg_ = {};
-    http_cfg_.url = api_url_;
-    http_cfg_.method = HTTP_METHOD_GET;
-    http_cfg_.timeout_ms = 5000;
-    http_cfg_.crt_bundle_attach = esp_crt_bundle_attach;
-    http_cfg_.event_handler = httpEventHandler;
+    http_.close();
+    next_fetch_ = xTaskGetTickCount();
 
     setNetworkStatus(NetworkStatus::CONNECTING);
     sendNetworkState();
@@ -245,6 +241,8 @@ void NetworkManager::publishConnection(TickType_t now) {
     if (!connection_.linkUp()) {
         ESP_LOGI(TAG, "Wi-Fi down: failures %lu, reason %u",
                  static_cast<unsigned long>(connection_.failures()), connection_.lastReason());
+        // The kept connection to SL is gone with the link.
+        http_.close();
         // Lowest layer wins: while Wi-Fi is down, SL problems aren't shown.
         uint8_t code = connection_.problemCode(nowMs(now));
         if (code != 0) {
@@ -330,17 +328,17 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     bool fetch_due =
         mode_ == Mode::NORMAL &&
         connection_.linkUp() &&
-        (fetch_now_ || elapsedMs(now, prev_api_fetch_) >= kApiTiming_);
+        (fetch_now_ || reached(now, next_fetch_));
 
     if (!fetch_due) {
         return;
     }
 
     fetch_now_ = false;
-    prev_api_fetch_ = now;
+    next_fetch_ = now + pdMS_TO_TICKS(kApiTiming_);
 
     departure_parser_.reset(applied_settings_.site.transport_filter);
-    bool fetch_ok = apiFetch(&departure_parser_);
+    bool fetch_ok = apiFetch(api_url_, &departure_parser_);
 
     if (fetch_ok) {
         const Departures& latest_departures = departure_parser_.result();
@@ -379,6 +377,8 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     if (api_failures_ == 1) {
         fail_run_recorded_ = false;
     }
+    // The next try comes sooner than the normal pace at first, then slower.
+    next_fetch_ = xTaskGetTickCount() + pdMS_TO_TICKS(policy::fetchRetryDelayMs(api_failures_));
     network_state_.consecutive_ok = 0;
     last_fetch_fail_.failures = api_failures_;
     last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -428,7 +428,7 @@ void NetworkManager::networkTask(void* pvParameters) {
     NetworkCommand command {};
 
     // A hung loop restarts the device (task watchdog, 30 s, sdkconfig).
-    // Long calls show progress: every HTTP event resets it (httpEventHandler).
+    // Long calls show progress: every HTTP event and read resets it (HttpFetch).
     esp_task_wdt_add(nullptr);
 
     while(true) {
@@ -439,7 +439,7 @@ void NetworkManager::networkTask(void* pvParameters) {
         TickType_t wait_ticks = pdMS_TO_TICKS(
             self->setup_server_ != nullptr ? self->kSetupPortalPollInterval_ : self->kUpdateInterval_
         );
-        if (self->stops_client_ != nullptr) {
+        if (self->stops_downloading_) {
             wait_ticks = 1;
         }
 
@@ -490,12 +490,7 @@ void NetworkManager::networkTask(void* pvParameters) {
     }
 }
 
-bool NetworkManager::failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
-                               int http_status, esp_err_t err, uint32_t body_size) {
-    if (client != nullptr) {
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-    }
+bool NetworkManager::failFetch(eventlog::FetchError error, int http_status, esp_err_t err, uint32_t body_size) {
     last_fetch_fail_ = {};
     last_fetch_fail_.error = static_cast<uint8_t>(error);
     last_fetch_fail_.http_status = static_cast<uint16_t>(http_status < 0 ? 0 : http_status);
@@ -506,101 +501,159 @@ bool NetworkManager::failFetch(esp_http_client_handle_t client, eventlog::FetchE
     return false;
 }
 
-// Reads the SL Date header to anchor log times to UTC (once per boot).
-// Every event is progress, so a slow fetch isn't taken for a hung task.
-esp_err_t NetworkManager::httpEventHandler(esp_http_client_event_t* event) {
-    esp_task_wdt_reset();
-    if (event->event_id == HTTP_EVENT_ON_HEADER &&
-        event->header_key != nullptr && event->header_value != nullptr &&
-        strcasecmp(event->header_key, "Date") == 0) {
-        uint32_t epoch_s = 0;
-        if (eventlog::parseHttpDate(event->header_value, &epoch_s)) {
-            eventLogSetWallClock(epoch_s);
-        }
+// Compressed replies need the unpacker's memory (about 43 KB of PSRAM, taken
+// once). Without it, or after a reply that didn't unpack, SL is asked for
+// plain replies instead.
+bool NetworkManager::wantGzip() {
+    if (!gzip_enabled_) {
+        return false;
     }
-    return ESP_OK;
+    if (!inflater_.init()) {
+        turnGzipOff(eventlog::GzipOffReason::NO_MEMORY, 0);
+        return false;
+    }
+    return true;
 }
 
-// One fetch: the reply is handed to the parser piece by piece as it arrives,
-// so it is never held in memory.
-bool NetworkManager::apiFetch(sl::DepartureParser* parser) {
+void NetworkManager::turnGzipOff(eventlog::GzipOffReason reason, uint32_t body_size) {
+    if (!gzip_enabled_) {
+        return;
+    }
+    gzip_enabled_ = false;
+    ESP_LOGW(TAG, "Compressed replies off until restart (reason %d)", static_cast<int>(reason));
+    eventlog::GzipOffPayload payload {};
+    payload.reason = static_cast<uint8_t>(reason);
+    payload.body_size = body_size;
+    eventLogRecordPayload(eventlog::RecordType::GZIP_OFF, payload);
+}
+
+// A new connection is worth a log line: how long SL keeps one open isn't
+// known. If SL closed every connection the log would fill up, so the same
+// cause is noted at most every 10 minutes, with a count of the ones between.
+void NetworkManager::recordNewConnection() {
+    if (!http_.openedConnection()) {
+        return;
+    }
+    TickType_t now = xTaskGetTickCount();
+    ESP_LOGI(TAG, "New connection to SL (cause %d; old one: %lu requests, opened %lu s ago)",
+             static_cast<int>(http_.openCause()), static_cast<unsigned long>(http_.previousRequests()),
+             static_cast<unsigned long>(http_.previousLifetimeS()));
+
+    if (connection_recorded_ && http_.openCause() == last_connection_cause_ &&
+        elapsedMs(now, last_connection_record_) < kConnectionRecordMs_) {
+        if (connections_unrecorded_ < 0xFFFF) {
+            connections_unrecorded_++;
+        }
+        return;
+    }
+
+    eventlog::SlConnectionPayload payload {};
+    payload.cause = static_cast<uint8_t>(http_.openCause());
+    payload.unrecorded = connections_unrecorded_;
+    payload.previous_requests = http_.previousRequests();
+    payload.previous_lifetime_s = http_.previousLifetimeS();
+    payload.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+    eventLogRecordPayload(eventlog::RecordType::SL_CONNECTION, payload);
+
+    connection_recorded_ = true;
+    last_connection_cause_ = http_.openCause();
+    last_connection_record_ = now;
+    connections_unrecorded_ = 0;
+}
+
+static bool feedDepartureParser(const uint8_t* data, size_t length, void* context) {
+    return static_cast<sl::DepartureParser*>(context)->feed(reinterpret_cast<const char*>(data), length);
+}
+
+// One fetch on the kept connection. The reply is handed to the parser piece
+// by piece as it arrives (unpacked first if SL sent it compressed), so it is
+// never held in memory.
+bool NetworkManager::apiFetch(const char* url, sl::DepartureParser* parser) {
     using eventlog::FetchError;
 
     ESP_LOGD(TAG, "Fetching API");
+    TickType_t started = xTaskGetTickCount();
 
-    esp_http_client_handle_t client = esp_http_client_init(&http_cfg_);
-    if (!client) {
-        return failFetch(nullptr, FetchError::CLIENT_INIT, 0, ESP_FAIL, 0);
-    }
-    esp_err_t err = esp_http_client_open(client, 0);
-    if (err != ESP_OK) {
-        // The TLS layer's last error tells DNS, TCP and TLS failures apart.
-        int tls_code = 0;
-        int tls_flags = 0;
-        esp_err_t tls_err = esp_http_client_get_and_clear_last_tls_error(client, &tls_code, &tls_flags);
-        return failFetch(client, FetchError::CONNECT, 0, tls_err != ESP_OK ? tls_err : err, 0);
+    bool ask_gzip = wantGzip();
+    bool begun = http_.begin(url, ask_gzip);
+    recordNewConnection();
+    if (!begun) {
+        return failFetch(http_.error(), http_.httpStatus(), http_.espError(), 0);
     }
 
-    int32_t header_length = esp_http_client_fetch_headers(client);
-    if (header_length < 0) {
-        return failFetch(client, FetchError::HEADERS, 0, header_length, 0);
+    // SL's clock anchors the log's times to UTC.
+    if (http_.serverTime() != 0) {
+        eventLogSetWallClock(http_.serverTime());
     }
 
-    int status_code = esp_http_client_get_status_code(client);
-    if (status_code < 200 || status_code >= 300) {
-        return failFetch(client, FetchError::HTTP_STATUS, status_code, ESP_OK, 0);
+    int status = http_.httpStatus();
+    bool packed = http_.replyIsGzip();
+    if (packed && !ask_gzip) {
+        // Compressed although not asked for: there is nothing to unpack it with.
+        http_.end(false);
+        return failFetch(FetchError::BAD_GZIP, status, ESP_OK, 0);
     }
-
-    int64_t content_length = esp_http_client_get_content_length(client);
-    static char chunk[1024];
-    uint32_t total_read = 0;
-    uint32_t start_tick = xTaskGetTickCount();
-    const uint32_t max_wait_ticks = pdMS_TO_TICKS(5000);
+    if (packed) {
+        gzip_.begin(&inflater_, feedDepartureParser, parser);
+    }
 
     while (true) {
-        int32_t read = esp_http_client_read(client, chunk, sizeof(chunk));
+        if (elapsedMs(xTaskGetTickCount(), started) > kFetchDeadlineMs_) {
+            http_.end(false);
+            return failFetch(FetchError::TIMEOUT, status, ESP_ERR_TIMEOUT, http_.received());
+        }
+
+        int read = http_.read(read_buffer_, sizeof(read_buffer_));
         if (read < 0) {
-            return failFetch(client, FetchError::READ, status_code, read, total_read);
+            http_.end(false);
+            return failFetch(http_.error(), status, http_.espError(), http_.received());
         }
         if (read == 0) {
-            if (esp_http_client_is_complete_data_received(client)) {
-                break;
+            break;
+        }
+        if (http_.received() > kMaxBodySize_) {
+            http_.end(false);
+            return failFetch(FetchError::TOO_LARGE, status, ESP_OK, http_.received());
+        }
+
+        bool ok = packed
+            ? gzip_.feed(reinterpret_cast<const uint8_t*>(read_buffer_), static_cast<size_t>(read))
+            : parser->feed(read_buffer_, static_cast<size_t>(read));
+        if (!ok) {
+            http_.end(false);
+            if (packed && gzip_.outputAccepted()) {
+                turnGzipOff(eventlog::GzipOffReason::UNPACK_FAILED, http_.received());
+                return failFetch(FetchError::BAD_GZIP, status, ESP_OK, http_.received());
             }
-
-            if ((xTaskGetTickCount() - start_tick) > max_wait_ticks) {
-                return failFetch(client, FetchError::TIMEOUT, status_code, ESP_ERR_TIMEOUT, total_read);
+            if (packed && ++gzip_bad_data_ >= 2) {
+                turnGzipOff(eventlog::GzipOffReason::BAD_DATA, http_.received());
             }
-
-            vTaskDelay(pdMS_TO_TICKS(50));
-            continue;
+            return failFetch(FetchError::BAD_JSON, status, ESP_OK, http_.received());
         }
-
-        total_read += read;
-        if (total_read > kMaxBodySize_) {
-            return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, total_read);
-        }
-        if (!parser->feed(chunk, static_cast<size_t>(read))) {
-            return failFetch(client, FetchError::BAD_JSON, status_code, ESP_OK, total_read);
-        }
-        start_tick = xTaskGetTickCount();
     }
 
-    if (content_length > 0 && total_read != static_cast<uint32_t>(content_length)) {
-        return failFetch(client, FetchError::INCOMPLETE, status_code, ESP_OK, total_read);
-    }
+    // The whole reply was read, so the connection stays open for the next fetch.
+    http_.end(true);
 
-    if (total_read == 0) {
-        return failFetch(client, FetchError::EMPTY, status_code, ESP_OK, 0);
+    if (http_.received() == 0) {
+        return failFetch(FetchError::EMPTY, status, ESP_OK, 0);
+    }
+    if (packed && !gzip_.finish()) {
+        turnGzipOff(eventlog::GzipOffReason::CHECK_FAILED, http_.received());
+        return failFetch(FetchError::BAD_GZIP, status, ESP_OK, http_.received());
     }
 
     // The whole reply arrived but the departures list never ended (or never
     // started): not SL's format.
     if (!parser->complete()) {
-        return failFetch(client, FetchError::BAD_JSON, status_code, ESP_OK, total_read);
+        if (packed && ++gzip_bad_data_ >= 2) {
+            turnGzipOff(eventlog::GzipOffReason::BAD_DATA, http_.received());
+        }
+        return failFetch(FetchError::BAD_JSON, status, ESP_OK, http_.received());
     }
 
-    ESP_LOGD(TAG, "Departures in the reply: %u", parser->listed());
-    esp_http_client_close(client);
-    esp_http_client_cleanup(client);
+    gzip_bad_data_ = 0;
+    ESP_LOGD(TAG, "Departures in the reply: %u (%lu bytes%s)", parser->listed(),
+             static_cast<unsigned long>(http_.received()), packed ? ", gzip" : "");
     return true;
 }

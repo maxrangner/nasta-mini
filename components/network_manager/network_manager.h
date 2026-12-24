@@ -1,9 +1,7 @@
 #pragma once
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "esp_http_client.h"
 #include "esp_http_server.h"
-#include "esp_crt_bundle.h"
 #include "app_context.h"
 #include "wifi_interface.h"
 #include "message_types.h"
@@ -13,6 +11,9 @@
 #include "setup_jobs.h"
 #include "stop_list.h"
 #include "departure_parser.h"
+#include "gzip_stream.h"
+#include "http_fetch.h"
+#include "rom_inflater.h"
 
 class NetworkManager {
     static constexpr BaseType_t kTaskCore_ = 1;
@@ -27,6 +28,8 @@ class NetworkManager {
     static constexpr uint32_t kApiTiming_ = 10000;
     static constexpr uint32_t kWifiInitRetryMs_ = 5000;
     static constexpr uint32_t kMaxBodySize_ = 1024 * 1024;    // guard against a reply that never ends
+    static constexpr uint32_t kFetchDeadlineMs_ = 15 * 1000;  // for one whole reply
+    static constexpr uint32_t kConnectionRecordMs_ = 10 * 60 * 1000;
     static constexpr size_t kMaxApiUrlLength_ = 160;
     static constexpr uint32_t kHealthInterval_ = 15 * 60 * 1000;
 
@@ -49,10 +52,10 @@ class NetworkManager {
     bool test_ignore_disconnect_ = false;
     TickType_t test_started_ = 0;
     bool sta_connected_ = false;        // the station has an IP (after a good Wi-Fi test)
-    esp_http_client_handle_t stops_client_ = nullptr;
+    bool stops_downloading_ = false;
+    bool stops_packed_ = false;         // the list is arriving as gzip
+    uint32_t stops_seen_ = 0;
     stops::StopListParser stops_parser_ {};
-    int64_t stops_total_ = 0;
-    int64_t stops_read_ = 0;
     TickType_t last_progress_request_ = 0;
     TickType_t last_progress_sent_ = 0;
 
@@ -63,7 +66,7 @@ class NetworkManager {
 
     // SL fetches.
     bool fetch_now_ = false;
-    TickType_t prev_api_fetch_ = 0;
+    TickType_t next_fetch_ = 0;
     uint8_t api_failures_ = 0;
     uint8_t stop_rejections_ = 0;
     bool app_marked_valid_ = false;
@@ -74,10 +77,21 @@ class NetworkManager {
     bool fail_run_recorded_ = false;    // the current run of failures has a FETCH_FAIL
 
     sl::DepartureParser departure_parser_ {};
+
+    // One connection to SL, kept open between requests, and gzip replies.
+    HttpFetch http_ {};
+    RomInflater inflater_ {};
+    gzip::Stream gzip_ {};
+    bool gzip_enabled_ = true;          // off until restart once a reply didn't unpack
+    uint8_t gzip_bad_data_ = 0;         // unpacked replies in a row that weren't SL's JSON
+    char read_buffer_[2048] = {};
+    bool connection_recorded_ = false;
+    HttpFetch::OpenCause last_connection_cause_ = HttpFetch::OpenCause::FIRST;
+    TickType_t last_connection_record_ = 0;
+    uint16_t connections_unrecorded_ = 0;
     char api_url_[kMaxApiUrlLength_] = {};
     DeviceSettings applied_settings_ {};
     httpd_handle_t setup_server_ = nullptr;
-    esp_http_client_config_t http_cfg_ {};
 
     void setNetworkStatus(NetworkStatus new_status);
     void setProblem(uint8_t code);
@@ -116,8 +130,11 @@ public:
 private:
     static void networkTask(void* pvParameters);
 
-    bool apiFetch(sl::DepartureParser* parser);
-    bool failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
-                   int http_status, esp_err_t err, uint32_t body_size);
-    static esp_err_t httpEventHandler(esp_http_client_event_t* event);
+    bool apiFetch(const char* url, sl::DepartureParser* parser);
+    bool failFetch(eventlog::FetchError error, int http_status, esp_err_t err, uint32_t body_size);
+    bool wantGzip();
+    void turnGzipOff(eventlog::GzipOffReason reason, uint32_t body_size);
+    void recordNewConnection();
+    static bool storeStop(const stops::Stop& stop, void* context);
+    static bool feedStopParser(const uint8_t* data, size_t length, void* context);
 };

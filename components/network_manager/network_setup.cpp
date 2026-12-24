@@ -42,6 +42,7 @@ void NetworkManager::startSetupMode() {
     connection_ = policy::ConnectionMachine {};
     fetch_now_ = false;
     api_failures_ = 0;
+    http_.close();
     stopSetupPortal(&setup_server_);
     cancelSetupJobs();
     setupjobs::reset();
@@ -115,10 +116,9 @@ void NetworkManager::clearSetupSecrets() {
 // Stops what's running; outstanding requests are dropped (cancel, lockout,
 // timeout, reset).
 void NetworkManager::cancelSetupJobs() {
-    if (stops_client_ != nullptr) {
-        esp_http_client_close(stops_client_);
-        esp_http_client_cleanup(stops_client_);
-        stops_client_ = nullptr;
+    if (stops_downloading_) {
+        stops_downloading_ = false;
+        http_.end(false);
         stopstore::abort();
     }
     test_running_ = false;
@@ -235,7 +235,7 @@ void NetworkManager::processSetup(TickType_t now) {
 
 // One job at a time (scan, test and download all use the station).
 void NetworkManager::processSetupJobs(TickType_t now) {
-    if (stops_client_ != nullptr) {
+    if (stops_downloading_) {
         continueStopListDownload();
         return;
     }
@@ -379,6 +379,7 @@ void NetworkManager::startWifiTest(const WifiSettings& wifi, TickType_t now) {
         wifi_interface_.disconnect();
     }
     sta_connected_ = false;
+    http_.close();      // the kept connection to SL went with the old link
 
     esp_err_t err = wifi_interface_.setStaConfig(wifi);
     if (err == ESP_OK) {
@@ -401,17 +402,22 @@ void NetworkManager::finishWifiTest(setupjobs::WifiTest result) {
     setupjobs::unlock();
 }
 
-static bool storeStop(const stops::Stop& stop, void* context) {
-    (void)context;
+bool NetworkManager::storeStop(const stops::Stop& stop, void* context) {
+    auto* self = static_cast<NetworkManager*>(context);
+    self->stops_seen_++;
     return stopstore::append(stop);
+}
+
+bool NetworkManager::feedStopParser(const uint8_t* data, size_t length, void* context) {
+    auto* self = static_cast<NetworkManager*>(context);
+    return self->stops_parser_.feed(reinterpret_cast<const char*>(data), length, storeStop, self);
 }
 
 void NetworkManager::failStopListDownload(const char* why) {
     ESP_LOGW(TAG, "Stop list download failed: %s", why);
-    if (stops_client_ != nullptr) {
-        esp_http_client_close(stops_client_);
-        esp_http_client_cleanup(stops_client_);
-        stops_client_ = nullptr;
+    if (stops_downloading_) {
+        stops_downloading_ = false;
+        http_.end(false);
     }
     stopstore::abort();
     setupjobs::State* jobs = setupjobs::lock();
@@ -439,58 +445,56 @@ void NetworkManager::startStopListDownload() {
         return;
     }
 
-    esp_http_client_config_t config {};
-    config.url = kStopListUrl;
-    config.method = HTTP_METHOD_GET;
-    config.timeout_ms = 5000;
-    config.crt_bundle_attach = esp_crt_bundle_attach;
-    config.event_handler = httpEventHandler;
-    stops_client_ = esp_http_client_init(&config);
-    if (stops_client_ == nullptr) {
-        failStopListDownload("client");
+    bool ask_gzip = wantGzip();
+    bool begun = http_.begin(kStopListUrl, ask_gzip);
+    recordNewConnection();
+    if (!begun) {
+        failStopListDownload("connect or HTTP status");
         return;
     }
-    if (esp_http_client_open(stops_client_, 0) != ESP_OK) {
-        failStopListDownload("connect");
+    stops_packed_ = http_.replyIsGzip();
+    if (stops_packed_ && !ask_gzip) {
+        http_.end(false);
+        failStopListDownload("compressed without asking");
         return;
     }
-    int64_t length = esp_http_client_fetch_headers(stops_client_);
-    int status = esp_http_client_get_status_code(stops_client_);
-    if (length < 0 || status != 200) {
-        failStopListDownload("HTTP status");
-        return;
-    }
+
     // Erasing the old list can take a few seconds.
     esp_task_wdt_reset();
     if (!stopstore::begin()) {
+        http_.end(false);
         failStopListDownload("flash");
         return;
     }
-    stops_total_ = length;
-    stops_read_ = 0;
+    stops_downloading_ = true;
+    stops_seen_ = 0;
     stops_parser_.reset();
-    ESP_LOGI(TAG, "Downloading the stop list (%lld bytes)", static_cast<long long>(length));
+    if (stops_packed_) {
+        gzip_.begin(&inflater_, feedStopParser, this);
+    }
+    ESP_LOGI(TAG, "Downloading the stop list%s", stops_packed_ ? " (gzip)" : "");
 }
 
 void NetworkManager::continueStopListDownload() {
-    static char chunk[2048];
+    // SL's list has about 6,500 stops; the size isn't known in advance.
+    static constexpr uint32_t kExpectedStops = 6600;
     const int64_t deadline = esp_timer_get_time() + kDownloadBudgetUs;
 
     while (esp_timer_get_time() < deadline) {
-        int read = esp_http_client_read(stops_client_, chunk, sizeof(chunk));
+        int read = http_.read(read_buffer_, sizeof(read_buffer_));
         if (read < 0) {
             failStopListDownload("read");
             return;
         }
         if (read == 0) {
-            if (!esp_http_client_is_complete_data_received(stops_client_)) {
-                failStopListDownload("incomplete");
+            stops_downloading_ = false;
+            http_.end(true);
+            if (stops_packed_ && !gzip_.finish()) {
+                turnGzipOff(eventlog::GzipOffReason::CHECK_FAILED, http_.received());
+                failStopListDownload("compressed data didn't check out");
                 return;
             }
             uint32_t count = 0;
-            esp_http_client_close(stops_client_);
-            esp_http_client_cleanup(stops_client_);
-            stops_client_ = nullptr;
             bool ok = stopstore::finish(&count);
             setupjobs::State* jobs = setupjobs::lock();
             jobs->stops = ok ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
@@ -499,16 +503,22 @@ void NetworkManager::continueStopListDownload() {
             setupjobs::unlock();
             return;
         }
-        if (!stops_parser_.feed(chunk, static_cast<size_t>(read), storeStop, nullptr)) {
+
+        bool ok = stops_packed_
+            ? gzip_.feed(reinterpret_cast<const uint8_t*>(read_buffer_), static_cast<size_t>(read))
+            : stops_parser_.feed(read_buffer_, static_cast<size_t>(read), storeStop, this);
+        if (!ok) {
+            if (stops_packed_ && gzip_.outputAccepted()) {
+                turnGzipOff(eventlog::GzipOffReason::UNPACK_FAILED, http_.received());
+            }
             failStopListDownload("bad data");
             return;
         }
-        stops_read_ += read;
     }
 
-    uint8_t percent = stops_total_ > 0 ? static_cast<uint8_t>(stops_read_ * 99 / stops_total_) : 50;
+    uint32_t percent = stops_seen_ * 99 / kExpectedStops;
     setupjobs::State* jobs = setupjobs::lock();
-    jobs->stops_percent = percent;
+    jobs->stops_percent = static_cast<uint8_t>(percent > 99 ? 99 : percent);
     setupjobs::unlock();
 }
 
@@ -522,15 +532,9 @@ void NetworkManager::runDeparturePreview(uint32_t site_id) {
         snprintf(api_url_, sizeof(api_url_),
                  "https://transport.integration.sl.se/v1/sites/%lu/departures?forecast=500",
                  static_cast<unsigned long>(site_id));
-        http_cfg_ = {};
-        http_cfg_.url = api_url_;
-        http_cfg_.method = HTTP_METHOD_GET;
-        http_cfg_.timeout_ms = 5000;
-        http_cfg_.crt_bundle_attach = esp_crt_bundle_attach;
-        http_cfg_.event_handler = httpEventHandler;
 
         departure_parser_.reset(TransportMode::UNKNOWN);
-        ok = apiFetch(&departure_parser_);
+        ok = apiFetch(api_url_, &departure_parser_);
         const Departures& departures = departure_parser_.result();
         for (uint8_t i = 0; ok && i < 2; i++) {
             const DirectionDepartures& direction = departures.directions[i];
@@ -564,6 +568,7 @@ void NetworkManager::factoryReset() {
     ESP_LOGW(TAG, "Factory reset");
     stopSetupPortal(&setup_server_);
     cancelSetupJobs();
+    http_.close();
     wifi_interface_.stop();
     clearSetupSecrets();
 

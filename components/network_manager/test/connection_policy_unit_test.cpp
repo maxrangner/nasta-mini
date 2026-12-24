@@ -32,6 +32,18 @@ void test_settings_that_connected_before_never_show_setup_needed(void)
     TEST_ASSERT_EQUAL_UINT8(kCodeSignalLost, wifiProblemCode(200, true, 1, 0));
 }
 
+void test_fetch_retry_waits_5_10_20_40_then_60_s(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0, fetchRetryDelayMs(0));
+    TEST_ASSERT_EQUAL_UINT32(5000, fetchRetryDelayMs(1));
+    TEST_ASSERT_EQUAL_UINT32(10000, fetchRetryDelayMs(2));
+    TEST_ASSERT_EQUAL_UINT32(20000, fetchRetryDelayMs(3));
+    TEST_ASSERT_EQUAL_UINT32(40000, fetchRetryDelayMs(4));
+    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(5));
+    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(6));
+    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(0xFFFFFFFFu));
+}
+
 void test_fetch_problem_codes(void)
 {
     using eventlog::FetchError;
@@ -41,6 +53,7 @@ void test_fetch_problem_codes(void)
     TEST_ASSERT_EQUAL_UINT8(kCodeSlTooManyRequests, fetchProblemCode(FetchError::HTTP_STATUS, 429, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlServerError, fetchProblemCode(FetchError::HTTP_STATUS, 503, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_JSON, 200, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_GZIP, 200, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeSlTooLarge, fetchProblemCode(FetchError::TOO_LARGE, 200, false));
     TEST_ASSERT_EQUAL_UINT8(kCodeOutOfMemory, fetchProblemCode(FetchError::NO_BUFFER, 0, false));
     TEST_ASSERT_TRUE(isStopRejectedStatus(404));
