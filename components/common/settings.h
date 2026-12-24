@@ -1,10 +1,10 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "types.h"
 
-static constexpr uint8_t kDeviceSettingsVersion = 7;
 static constexpr uint8_t kMaxWifiSsidLength = 32;
 static constexpr uint8_t kMaxWifiPasswordLength = 64;
 
@@ -31,8 +31,9 @@ struct SetupSettings {
     bool needs_setup = true;
 };
 
+// Saved one NVS key per setting (settings_storage.cpp), so a new setting is
+// just a new field here and a new key there.
 struct DeviceSettings {
-    uint8_t version = kDeviceSettingsVersion;
     WifiSettings wifi {};
     SiteSettings site {};
     uint8_t startup_direction = 1;
@@ -41,11 +42,27 @@ struct DeviceSettings {
     DisplayBrightness brightness = kDefaultDisplayBrightness;
     bool flip_direction_arrows = false;
     bool rotate_display_180 = false;
+    bool night_mode = true;     // dim between sunset and sunrise
 };
 
-// Size of the v7 blob saved by firmware 1.0.0. Changing DeviceSettings would
-// make every upgraded box reject its saved settings and enter setup.
-static constexpr unsigned kDeviceSettingsV7Size = 116;
+// Firmware 1.0 and 1.1 saved all settings as one blob (version 7, 116 bytes).
+// It is read once, to move a device's settings to the keys. This struct is
+// that blob's exact layout and must never change.
+static constexpr uint8_t kSettingsBlobV7Version = 7;
+static constexpr unsigned kSettingsBlobV7Size = 116;
+
+struct SettingsBlobV7 {
+    uint8_t version;
+    WifiSettings wifi;
+    SiteSettings site;
+    uint8_t startup_direction;
+    SetupSettings setup;
+    uint8_t walk_time_minutes;
+    DisplayBrightness brightness;
+    bool flip_direction_arrows;
+    bool rotate_display_180;
+};
+static_assert(sizeof(SettingsBlobV7) == kSettingsBlobV7Size, "the v7 settings blob layout changed");
 
 struct SetupConfig {
     WifiSettings wifi {};
@@ -107,6 +124,46 @@ inline void applySetupConfig(DeviceSettings& settings, const SetupConfig& config
     settings.brightness = config.brightness;
     settings.flip_direction_arrows = config.flip_direction_arrows;
     settings.rotate_display_180 = config.rotate_display_180;
+}
+
+// Values out of range (a damaged or half-written save) go back to defaults.
+inline void sanitizeDeviceSettings(DeviceSettings& settings) {
+    settings.wifi.ssid[kMaxWifiSsidLength] = '\0';
+    settings.wifi.password[kMaxWifiPasswordLength] = '\0';
+    if (static_cast<uint8_t>(settings.site.transport_filter) > static_cast<uint8_t>(TransportMode::UNKNOWN)) {
+        settings.site.transport_filter = TransportMode::UNKNOWN;
+    }
+    if (settings.startup_direction != 1 && settings.startup_direction != 2) {
+        settings.startup_direction = 1;
+    }
+    if (!isValidDisplayBrightness(settings.brightness)) {
+        settings.brightness = kDefaultDisplayBrightness;
+    }
+}
+
+// Reads a blob as firmware 1.0 and 1.1 wrote it. Settings that didn't exist
+// then keep their defaults.
+inline bool settingsFromV7Blob(const void* blob, size_t size, DeviceSettings* settings) {
+    if (blob == nullptr || settings == nullptr || size != kSettingsBlobV7Size) {
+        return false;
+    }
+    SettingsBlobV7 old {};
+    memcpy(static_cast<void*>(&old), blob, sizeof(old));
+    if (old.version != kSettingsBlobV7Version) {
+        return false;
+    }
+
+    *settings = DeviceSettings {};
+    settings->wifi = old.wifi;
+    settings->site = old.site;
+    settings->startup_direction = old.startup_direction;
+    settings->setup = old.setup;
+    settings->walk_time_minutes = old.walk_time_minutes;
+    settings->brightness = old.brightness;
+    settings->flip_direction_arrows = old.flip_direction_arrows;
+    settings->rotate_display_180 = old.rotate_display_180;
+    sanitizeDeviceSettings(*settings);
+    return true;
 }
 
 enum class BootMode : uint8_t {

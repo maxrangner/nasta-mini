@@ -45,8 +45,12 @@ add_host_test(nasta_mini_common_unit_tests
         main/common_unit_tests_main.cpp
         ../components/common/test/settings_unit_test.cpp
         ../components/common/test/utils_unit_test.cpp
+        ../components/common/test/settings_storage_unit_test.cpp
         ../components/common/utils.cpp
+        ../components/common/settings_storage.cpp
+        support/nvs_fake.cpp
     INCLUDE_DIRS
+        support
         ../components/common
 )
 

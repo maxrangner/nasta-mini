@@ -96,10 +96,10 @@ void test_applySetupConfig_copies_arrow_flip_setting(void)
 #include <cstring>
 
 // A settings blob exactly as firmware 1.0.0 (v7) wrote it to NVS.
-// New firmware must read it unchanged, or upgraded boxes drop into setup.
-void test_v7_settings_blob_from_1_0_0_still_loads(void)
+// New firmware must read it unchanged, or upgraded devices drop into setup.
+void makeV7Blob(uint8_t blob[kSettingsBlobV7Size])
 {
-    uint8_t blob[kDeviceSettingsV7Size] = {};
+    memset(blob, 0, kSettingsBlobV7Size);
     blob[0] = 7;                                    // version
     memcpy(&blob[1], "HomeWifi", 8);                // wifi.ssid[33]
     memcpy(&blob[34], "secret123", 9);              // wifi.password[65]
@@ -112,13 +112,16 @@ void test_v7_settings_blob_from_1_0_0_still_loads(void)
     blob[111] = static_cast<uint8_t>(DisplayBrightness::LOW);
     blob[112] = 1;                                  // flip_direction_arrows
     blob[113] = 1;                                  // rotate_display_180
+}
 
-    TEST_ASSERT_EQUAL_UINT(kDeviceSettingsV7Size, sizeof(DeviceSettings));
+void test_v7_settings_blob_from_1_0_0_still_loads(void)
+{
+    uint8_t blob[kSettingsBlobV7Size];
+    makeV7Blob(blob);
 
     DeviceSettings settings {};
-    memcpy(&settings, blob, sizeof(blob));
+    TEST_ASSERT_TRUE(settingsFromV7Blob(blob, sizeof(blob), &settings));
 
-    TEST_ASSERT_EQUAL_UINT8(kDeviceSettingsVersion, settings.version);
     TEST_ASSERT_EQUAL_STRING("HomeWifi", settings.wifi.ssid);
     TEST_ASSERT_EQUAL_STRING("secret123", settings.wifi.password);
     TEST_ASSERT_EQUAL_UINT32(9192, settings.site.site_id);
@@ -129,7 +132,34 @@ void test_v7_settings_blob_from_1_0_0_still_loads(void)
     TEST_ASSERT_EQUAL_INT(static_cast<int>(DisplayBrightness::LOW), static_cast<int>(settings.brightness));
     TEST_ASSERT_TRUE(settings.flip_direction_arrows);
     TEST_ASSERT_TRUE(settings.rotate_display_180);
+    TEST_ASSERT_TRUE(settings.night_mode);   // didn't exist in v7: the default
     TEST_ASSERT_EQUAL_INT(static_cast<int>(BootMode::NORMAL), static_cast<int>(decideBootMode(settings)));
+}
+
+void test_v7_settings_blob_with_wrong_size_or_version_is_refused(void)
+{
+    uint8_t blob[kSettingsBlobV7Size];
+    makeV7Blob(blob);
+    DeviceSettings settings {};
+
+    TEST_ASSERT_FALSE(settingsFromV7Blob(blob, sizeof(blob) - 1, &settings));
+    blob[0] = 6;
+    TEST_ASSERT_FALSE(settingsFromV7Blob(blob, sizeof(blob), &settings));
+}
+
+void test_v7_settings_blob_with_bad_values_gets_defaults(void)
+{
+    uint8_t blob[kSettingsBlobV7Size];
+    makeV7Blob(blob);
+    blob[108] = 9;      // startup_direction
+    blob[111] = 200;    // brightness
+    blob[104] = 99;     // transport filter
+
+    DeviceSettings settings {};
+    TEST_ASSERT_TRUE(settingsFromV7Blob(blob, sizeof(blob), &settings));
+    TEST_ASSERT_EQUAL_UINT8(1, settings.startup_direction);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(kDefaultDisplayBrightness), static_cast<int>(settings.brightness));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(TransportMode::UNKNOWN), static_cast<int>(settings.site.transport_filter));
 }
 
 void test_applySetupConfig_empty_password_keeps_the_saved_one_for_the_same_network(void)
