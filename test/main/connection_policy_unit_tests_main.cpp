@@ -22,6 +22,7 @@ void test_machine_never_gives_up(void);
 void test_machine_wrong_password_on_new_settings_shows_setup_needed(void);
 void test_machine_restart_after_setup_test_ignores_its_own_disconnect(void);
 void test_fetch_fail_recorded_when_it_starts_or_changes(void);
+void test_single_429_gets_its_own_small_record(void);
 
 void setUp(void)
 {
@@ -57,6 +58,7 @@ int main(void)
     RUN_TEST(test_machine_wrong_password_on_new_settings_shows_setup_needed);
     RUN_TEST(test_machine_restart_after_setup_test_ignores_its_own_disconnect);
     RUN_TEST(test_fetch_fail_recorded_when_it_starts_or_changes);
+    RUN_TEST(test_single_429_gets_its_own_small_record);
 
     return UNITY_END();
 }

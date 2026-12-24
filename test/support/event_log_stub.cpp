@@ -9,6 +9,7 @@ void eventLogRecordHealth(int8_t) {}
 uint32_t eventLogBootCount() { return 1; }
 bool eventLogEraseAll() { return true; }
 void eventLogForEach(eventlog::LogRing::Visitor, void*) {}
+bool eventLogVisitNextSector(uint32_t*, eventlog::LogRing::Visitor, void*) { return false; }
 const char* eventLogPreviousText(size_t* len) { if (len) *len = 0; return nullptr; }
 
 // Tests set these to simulate earlier boots (newest first).

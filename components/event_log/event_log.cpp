@@ -25,23 +25,51 @@ static const char* TAG = "event log";
 
 class PartitionFlash : public LogFlash {
 public:
-    explicit PartitionFlash(const esp_partition_t* partition) : partition_(partition) {}
+    explicit PartitionFlash(const esp_partition_t* partition)
+        : partition_(partition),
+          cache_(static_cast<uint8_t*>(heap_caps_malloc(kSectorSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT))) {}
 
+    // Reads whole sectors: thousands of small flash reads would make the
+    // scan at boot slow.
     bool read(uint32_t offset, void* dst, size_t len) override {
-        return esp_partition_read(partition_, offset, dst, len) == ESP_OK;
+        uint32_t sector = offset / kSectorSize;
+        uint32_t start = offset % kSectorSize;
+        if (cache_ == nullptr || start + len > kSectorSize) {
+            return esp_partition_read(partition_, offset, dst, len) == ESP_OK;
+        }
+        if (cached_sector_ != sector) {
+            cached_sector_ = kNoSector;
+            if (esp_partition_read(partition_, sector * kSectorSize, cache_, kSectorSize) != ESP_OK) {
+                return false;
+            }
+            cached_sector_ = sector;
+        }
+        memcpy(dst, cache_ + start, len);
+        return true;
     }
     bool write(uint32_t offset, const void* src, size_t len) override {
+        cached_sector_ = kNoSector;
         return esp_partition_write(partition_, offset, src, len) == ESP_OK;
     }
     bool eraseSector(uint32_t sector) override {
+        cached_sector_ = kNoSector;
         return esp_partition_erase_range(partition_, sector * kSectorSize, kSectorSize) == ESP_OK;
+    }
+    bool eraseAll() override {
+        // One call: the driver then erases in larger, faster blocks.
+        cached_sector_ = kNoSector;
+        return esp_partition_erase_range(partition_, 0, partition_->size) == ESP_OK;
     }
     uint32_t sectorCount() const override {
         return partition_->size / kSectorSize;
     }
 
 private:
+    static constexpr uint32_t kNoSector = 0xFFFFFFFF;
+
     const esp_partition_t* partition_;
+    uint8_t* cache_;
+    uint32_t cached_sector_ = kNoSector;
 };
 
 static PartitionFlash* s_flash = nullptr;
@@ -346,6 +374,16 @@ void eventLogForEach(LogRing::Visitor visitor, void* context) {
     xSemaphoreTake(s_ring_mutex, portMAX_DELAY);
     s_ring->forEach(visitor, context);
     xSemaphoreGive(s_ring_mutex);
+}
+
+bool eventLogVisitNextSector(uint32_t* next_sector_seq, LogRing::Visitor visitor, void* context) {
+    if (s_ring == nullptr) {
+        return false;
+    }
+    xSemaphoreTake(s_ring_mutex, portMAX_DELAY);
+    bool visited = s_ring->visitNextSector(next_sector_seq, visitor, context);
+    xSemaphoreGive(s_ring_mutex);
+    return visited;
 }
 
 const char* eventLogPreviousText(size_t* len) {

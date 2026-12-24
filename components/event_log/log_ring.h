@@ -16,6 +16,7 @@ public:
     virtual bool read(uint32_t offset, void* dst, size_t len) = 0;
     virtual bool write(uint32_t offset, const void* src, size_t len) = 0;
     virtual bool eraseSector(uint32_t sector) = 0;
+    virtual bool eraseAll() = 0;
     virtual uint32_t sectorCount() const = 0;
 };
 
@@ -27,7 +28,7 @@ class LogRing {
 public:
     explicit LogRing(LogFlash* flash);
 
-    // Scans the flash. An unreadable area (no valid sector) is reformatted.
+    // Scans the flash. Starts a new ring if there is no valid sector.
     bool init();
 
     // Stamps seq and crc, then writes the record.
@@ -39,6 +40,11 @@ public:
     // Visits valid records, oldest first. Return false from the visitor to stop.
     using Visitor = bool (*)(const Record& record, void* context);
     void forEach(Visitor visitor, void* context);
+
+    // Reads the log one sector per call, oldest first, so the caller can let
+    // others write in between. Start with *next_sector_seq = 0; returns false
+    // when there is nothing more to read.
+    bool visitNextSector(uint32_t* next_sector_seq, Visitor visitor, void* context);
 
     uint32_t nextSeq() const { return next_seq_; }
 

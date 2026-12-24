@@ -72,6 +72,7 @@ class NetworkManager {
     uint32_t last_body_size_ = 0;
     eventlog::FetchFailPayload last_fetch_fail_ {};
     eventlog::FetchFailPayload last_recorded_fail_ {};   // the last FETCH_FAIL written to the log
+    bool fail_run_recorded_ = false;    // the current run of failures has a FETCH_FAIL
 
     char* api_buffer = nullptr;
     char api_url_[kMaxApiUrlLength_] = {};

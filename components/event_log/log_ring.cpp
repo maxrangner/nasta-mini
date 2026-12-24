@@ -134,12 +134,8 @@ bool LogRing::init() {
     }
 
     if (!found) {
-        // Nothing readable: old flash data or a new partition. Reformat.
-        for (uint32_t sector = 0; sector < sectors_; sector++) {
-            if (!flash_->eraseSector(sector)) {
-                return false;
-            }
-        }
+        // Nothing readable: old flash data or a new partition. The other
+        // sectors are ignored until they are erased for use.
         next_seq_ = 1;
         if (!startSector(0, 1)) {
             return false;
@@ -190,10 +186,8 @@ bool LogRing::append(Record* record) {
 }
 
 bool LogRing::eraseAll() {
-    for (uint32_t sector = 0; sector < sectors_; sector++) {
-        if (!flash_->eraseSector(sector)) {
-            return false;
-        }
+    if (!flash_->eraseAll()) {
+        return false;
     }
     next_seq_ = 1;
     if (!startSector(0, 1)) {
@@ -222,6 +216,27 @@ void LogRing::forEach(Visitor visitor, void* context) {
             return;
         }
     }
+}
+
+bool LogRing::visitNextSector(uint32_t* next_sector_seq, Visitor visitor, void* context) {
+    if (!ready_ || next_sector_seq == nullptr || visitor == nullptr) {
+        return false;
+    }
+
+    // Sector sequence numbers follow each other around the ring.
+    uint32_t oldest_seq = current_sector_seq_ >= sectors_ ? current_sector_seq_ - sectors_ + 1 : 1;
+    uint32_t seq = *next_sector_seq > oldest_seq ? *next_sector_seq : oldest_seq;
+    for (; seq <= current_sector_seq_; seq++) {
+        uint32_t sector = (current_sector_ + sectors_ - (current_sector_seq_ - seq)) % sectors_;
+        SectorHeader header {};
+        if (!readSectorHeader(sector, &header) || header.sector_seq != seq) {
+            continue;
+        }
+        scanSector(sector, visitor, context, nullptr, nullptr);
+        *next_sector_seq = seq + 1;
+        return true;
+    }
+    return false;
 }
 
 }  // namespace eventlog

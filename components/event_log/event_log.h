@@ -38,6 +38,11 @@ bool eventLogEraseAll();
 // Visits records oldest first while holding the log lock.
 void eventLogForEach(eventlog::LogRing::Visitor visitor, void* context);
 
+// Visits one flash sector (4 KB) of records per call, oldest first, and holds
+// the log lock only during the call. Start with *next_sector_seq = 0; returns
+// false when there is nothing more to read.
+bool eventLogVisitNextSector(uint32_t* next_sector_seq, eventlog::LogRing::Visitor visitor, void* context);
+
 // The previous boot's RAM text log (sanitised), or nullptr if none survived.
 const char* eventLogPreviousText(size_t* len);
 

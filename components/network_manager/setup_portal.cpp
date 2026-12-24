@@ -475,15 +475,39 @@ static bool addRecordLine(const eventlog::Record& record, void* context) {
     return true;
 }
 
+static bool sendDiagnosticsPiece(httpd_req_t* req, DiagnosticsText* text) {
+    if (text->length == 0) {
+        return true;   // an empty chunk would end the reply
+    }
+    if (s_token[0] == '\0') {
+        return false;   // setup is closing; don't hold it up
+    }
+    noteRequest();   // a long download is not an idle phone
+    esp_err_t err = httpd_resp_send_chunk(req, text->buffer, text->length);
+    text->length = 0;
+    return err == ESP_OK;
+}
+
 // The event log and the previous run's text log, for Copy and Download on
 // the page. Never contains passwords, codes or phone addresses.
+// Sent in pieces: a full log is about 3 MB as text, more than the PSRAM.
+// Download uses a plain link with the token in the address: Android's pop-up
+// browser fetches the file again by itself, without the page's headers.
 static esp_err_t handleDiagnostics(httpd_req_t* req) {
     noteRequest();
-    if (!apiRequestAllowed(req, true)) {
+    char query[64] = {};
+    char token[setupapi::kTokenLength + 1] = {};
+    bool as_file = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+                   setupapi::formValue(query, "token", token, sizeof(token));
+    bool allowed = as_file
+        ? apiRequestAllowed(req, false) && setupapi::tokenMatches(s_token, token)
+        : apiRequestAllowed(req, true);
+    if (!allowed) {
         return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
     }
 
-    static constexpr size_t kCapacity = 256 * 1024;
+    // Holds one flash sector as text: at most 255 records of at most 256 bytes.
+    static constexpr size_t kCapacity = 64 * 1024;
     DiagnosticsText text { static_cast<char*>(heap_caps_malloc(kCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
                            0, kCapacity, {} };
     if (text.buffer == nullptr) {
@@ -496,7 +520,19 @@ static esp_err_t handleDiagnostics(httpd_req_t* req) {
              static_cast<long long>(esp_timer_get_time() / 1000000));
     diagnosticsAdd(&text, line);
     diagnosticsAdd(&text, "== Events (oldest first) ==");
-    eventLogForEach(addRecordLine, &text);
+
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (as_file) {
+        httpd_resp_set_hdr(req, "Content-Disposition",
+                           "attachment; filename=\"nasta-mini-diagnostics.txt\"");
+    }
+    bool ok = sendDiagnosticsPiece(req, &text);
+    uint32_t next_sector_seq = 0;
+    while (ok && eventLogVisitNextSector(&next_sector_seq, addRecordLine, &text)) {
+        ok = sendDiagnosticsPiece(req, &text);
+    }
+
     diagnosticsAdd(&text, "== Log of the previous run ==");
     size_t previous_length = 0;
     const char* previous = eventLogPreviousText(&previous_length);
@@ -504,12 +540,11 @@ static esp_err_t handleDiagnostics(httpd_req_t* req) {
         memcpy(text.buffer + text.length, previous, previous_length);
         text.length += previous_length;
     }
-
-    httpd_resp_set_type(req, "text/plain; charset=utf-8");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    esp_err_t err = httpd_resp_send(req, text.buffer, text.length);
+    ok = ok && sendDiagnosticsPiece(req, &text) &&
+         httpd_resp_send_chunk(req, nullptr, 0) == ESP_OK;
     heap_caps_free(text.buffer);
-    return err;
+    // On failure the connection closes and the page reports an error.
+    return ok ? ESP_OK : ESP_FAIL;
 }
 
 static esp_err_t handleProbeRequest(httpd_req_t* req) {

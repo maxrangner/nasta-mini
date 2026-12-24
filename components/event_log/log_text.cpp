@@ -121,6 +121,7 @@ const char* recordTypeName(RecordType type) {
         case RecordType::WIFI_CONNECT: return "wifi-connect";
         case RecordType::WIFI_DISCONNECT: return "wifi-disconnect";
         case RecordType::FETCH_FAIL: return "sl-fail";
+        case RecordType::FETCH_REFUSED: return "sl-refused";
         case RecordType::FETCH_RECOVERED: return "sl-ok";
         case RecordType::SETUP_START: return "setup-start";
         case RecordType::SETUP_END: return "setup-end";
@@ -289,6 +290,14 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
                 snprintf(out, out_len, "SL fetch failed: %s, HTTP %u, err %ld, %lu bytes, failure %u, free RAM %lu",
                          fetchErrorName(p.error), p.http_status, static_cast<long>(p.esp_err),
                          static_cast<unsigned long>(p.body_size), p.failures,
+                         static_cast<unsigned long>(p.free_internal));
+            }
+            break;
+        }
+        case RecordType::FETCH_REFUSED: {
+            FetchRefusedPayload p {};
+            if (readPayload(record, &p)) {
+                snprintf(out, out_len, "SL refused a fetch: HTTP 429, free RAM %lu",
                          static_cast<unsigned long>(p.free_internal));
             }
             break;

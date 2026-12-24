@@ -88,26 +88,56 @@ void test_fetch_fail_recorded_when_it_starts_or_changes(void)
     eventlog::FetchFailPayload now = last;
 
     // The first failure always, then the same failure never again.
-    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 1));
+    now.failures = 1;
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, false));
     now.failures = 7;
     now.free_internal = 12345;
-    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, 7));
+    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, true));
 
     // A different error, status or esp_err is a new record.
     now.error = static_cast<uint8_t>(eventlog::FetchError::TIMEOUT);
-    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, true));
     now = last;
     now.http_status = 503;
-    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, true));
     now = last;
     now.esp_err = -2;
-    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, true));
 
     // A body appearing is new; a body of another size is not.
     now = last;
     now.body_size = 900;
-    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, true));
     last.body_size = 900;
     now.body_size = 1200;
-    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, 9));
+    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, true));
+}
+
+void test_single_429_gets_its_own_small_record(void)
+{
+    eventlog::FetchFailPayload refused {};
+    refused.error = static_cast<uint8_t>(eventlog::FetchError::HTTP_STATUS);
+    refused.http_status = 429;
+    refused.failures = 1;
+
+    // One refused fetch: a FETCH_REFUSED record, not a FETCH_FAIL.
+    TEST_ASSERT_TRUE(isSingleRefusal(refused));
+    TEST_ASSERT_FALSE(fetchFailIsNew(refused, refused, false));
+
+    // Two in a row are recorded, also when an earlier run ended with the same error.
+    eventlog::FetchFailPayload second = refused;
+    second.failures = 2;
+    TEST_ASSERT_FALSE(isSingleRefusal(second));
+    TEST_ASSERT_TRUE(fetchFailIsNew(refused, second, false));
+    TEST_ASSERT_FALSE(fetchFailIsNew(refused, second, true));
+
+    // Any other single failure is recorded, also when it was seen before.
+    eventlog::FetchFailPayload server_error = refused;
+    server_error.http_status = 500;
+    TEST_ASSERT_FALSE(isSingleRefusal(server_error));
+    TEST_ASSERT_TRUE(fetchFailIsNew(server_error, server_error, false));
+
+    // A 429 in the middle of another problem is a change, so it's recorded.
+    refused.failures = 3;
+    TEST_ASSERT_TRUE(fetchFailIsNew(server_error, refused, true));
 }

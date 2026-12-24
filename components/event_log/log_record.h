@@ -29,6 +29,7 @@ enum class RecordType : uint8_t {
     LOG_DROPPED = 19,
     WIFI_GOT_IP = 20,
     WIFI_LOST_IP = 21,
+    FETCH_REFUSED = 22,
 };
 
 static constexpr uint8_t kRecordMarker = 0xA5;
@@ -107,6 +108,12 @@ struct FetchFailPayload {
     uint16_t http_status;
     int32_t esp_err;
     uint32_t body_size;
+    uint32_t free_internal;
+};
+
+// One fetch refused by SL (HTTP 429). SL does this often, so it has a small
+// record of its own; if the next fetch fails too, a FETCH_FAIL follows.
+struct FetchRefusedPayload {
     uint32_t free_internal;
 };
 

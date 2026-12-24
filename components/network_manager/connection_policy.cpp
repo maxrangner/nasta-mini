@@ -82,7 +82,7 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
         case FetchError::READ:
             return kCodeTimeout;
         case FetchError::HTTP_STATUS:
-            return http_status == 429 ? kCodeSlTooManyRequests : kCodeSlServerError;
+            return http_status == kHttpTooManyRequests ? kCodeSlTooManyRequests : kCodeSlServerError;
         case FetchError::TOO_LARGE:
             return kCodeSlTooLarge;
         case FetchError::HEADERS:
@@ -106,10 +106,14 @@ WifiTestOutcome wifiTestOutcome(uint8_t reason) {
     return WifiTestOutcome::NO_ANSWER;
 }
 
+bool isSingleRefusal(const eventlog::FetchFailPayload& now) {
+    return now.failures == 1 && now.http_status == kHttpTooManyRequests;
+}
+
 bool fetchFailIsNew(const eventlog::FetchFailPayload& last_recorded,
-                    const eventlog::FetchFailPayload& now, uint8_t failures) {
-    if (failures <= 1) {
-        return true;
+                    const eventlog::FetchFailPayload& now, bool run_recorded) {
+    if (!run_recorded) {
+        return !isSingleRefusal(now);
     }
     bool had_body = last_recorded.body_size > 0;
     bool has_body = now.body_size > 0;

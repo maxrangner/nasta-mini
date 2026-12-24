@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <algorithm>
 #include <vector>
 
 #include "log_queue.h"
@@ -31,6 +32,10 @@ public:
         if (sector >= sectors_) return false;
         memset(&data[sector * kSectorSize], 0xFF, kSectorSize);
         erases++;
+        return true;
+    }
+    bool eraseAll() override {
+        std::fill(data.begin(), data.end(), 0xFF);
         return true;
     }
     uint32_t sectorCount() const override { return sectors_; }
@@ -99,6 +104,78 @@ void test_ring_wraps_and_keeps_newest_in_order(void)
         TEST_ASSERT_EQUAL_UINT32(c.values[i - 1] + 1, c.values[i]);
         TEST_ASSERT_EQUAL_UINT32(c.seqs[i - 1] + 1, c.seqs[i]);
     }
+}
+
+void test_ring_visits_sector_by_sector_same_as_forEach(void)
+{
+    FakeFlash flash(4);
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+
+    // Part of the first round (1 sector), the ring just full, and wrapped.
+    uint32_t written = 0;
+    for (uint32_t total : { 100u, 800u, 2000u }) {
+        while (written < total) {
+            TEST_ASSERT_TRUE(appendValue(ring, ++written));
+        }
+        Collected all;
+        ring.forEach(collect, &all);
+        Collected pieces;
+        uint32_t next = 0;
+        uint32_t calls = 0;
+        while (ring.visitNextSector(&next, collect, &pieces)) {
+            calls++;
+        }
+        TEST_ASSERT_TRUE(calls <= 4);
+        TEST_ASSERT_TRUE(all.values == pieces.values);
+        TEST_ASSERT_EQUAL_UINT32(total, pieces.values.back());
+    }
+}
+
+void test_ring_visit_goes_on_while_the_ring_wraps(void)
+{
+    FakeFlash flash(4);
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    uint32_t written = 0;
+    while (written < 1000) {
+        appendValue(ring, ++written);
+    }
+
+    // Records are written between the calls and overwrite the oldest sectors.
+    Collected c;
+    uint32_t next = 0;
+    for (uint32_t call = 0; ring.visitNextSector(&next, collect, &c); call++) {
+        if (call == 0) {
+            while (written < 1700) {
+                appendValue(ring, ++written);
+            }
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(1700, c.values.back());
+    for (size_t i = 1; i < c.values.size(); i++) {
+        TEST_ASSERT_TRUE(c.values[i] > c.values[i - 1]);
+    }
+}
+
+void test_ring_new_log_in_garbage_flash_survives_reboot_and_wrap(void)
+{
+    FakeFlash flash(4, 0x5A);
+    {
+        LogRing ring(&flash);
+        TEST_ASSERT_TRUE(ring.init());
+        TEST_ASSERT_EQUAL_UINT32(1, flash.erases);   // the rest is erased when used
+        TEST_ASSERT_TRUE(appendValue(ring, 1));
+    }
+    LogRing ring(&flash);
+    TEST_ASSERT_TRUE(ring.init());
+    for (uint32_t i = 2; i <= 2000; i++) {
+        TEST_ASSERT_TRUE(appendValue(ring, i));
+    }
+    Collected c;
+    ring.forEach(collect, &c);
+    TEST_ASSERT_TRUE(c.values.size() > 400);
+    TEST_ASSERT_EQUAL_UINT32(2000, c.values.back());
 }
 
 void test_ring_survives_reboot_and_continues_sequence(void)
@@ -309,4 +386,16 @@ void test_formatRecordLine_adds_boot_uptime_clock_and_repeats(void)
     char tiny[20];
     formatRecordLine(later, &clock, tiny, sizeof(tiny));
     TEST_ASSERT_TRUE(strlen(tiny) < sizeof(tiny));
+}
+
+void test_describeRecord_refused_fetch(void)
+{
+    FetchRefusedPayload payload { 123456 };
+    Record record {};
+    makeRecord(&record, RecordType::FETCH_REFUSED, &payload, sizeof(payload));
+    TEST_ASSERT_EQUAL_UINT(20, recordFlashSize(sizeof(payload)));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("SL refused a fetch: HTTP 429, free RAM 123456", text);
 }

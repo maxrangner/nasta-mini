@@ -42,10 +42,15 @@ uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, 
 uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed);
 
 // A run of SL failures is one record in the event log: a new record only for
-// the first failure (failures == 1), or when the error, HTTP status, esp_err
-// or "got a body or not" changes. FETCH_RECOVERED carries the total count.
+// the first failure, or when the error, HTTP status, esp_err or "got a body
+// or not" changes. FETCH_RECOVERED carries the total count.
+// A single refused fetch is a FETCH_REFUSED record instead (isSingleRefusal).
+// run_recorded: this run already has a FETCH_FAIL (last_recorded).
 bool fetchFailIsNew(const eventlog::FetchFailPayload& last_recorded,
-                    const eventlog::FetchFailPayload& now, uint8_t failures);
+                    const eventlog::FetchFailPayload& now, bool run_recorded);
+static constexpr uint16_t kHttpTooManyRequests = 429;
+// The first failure after a good fetch, and SL refused it (HTTP 429).
+bool isSingleRefusal(const eventlog::FetchFailPayload& now);
 
 // SL rejected the stop: HTTP 400/404 this many times in a row, and no fetch
 // has worked with these settings since boot.

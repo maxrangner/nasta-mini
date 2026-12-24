@@ -365,7 +365,7 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     }
 
     if (fetch_ok) {
-        if (api_failures_ > 0) {
+        if (api_failures_ > 0 && fail_run_recorded_) {
             eventlog::FetchRecoveredPayload payload { api_failures_ };
             eventLogRecordPayload(eventlog::RecordType::FETCH_RECOVERED, payload);
         }
@@ -397,12 +397,20 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     if (api_failures_ < 0xFF) {
         api_failures_++;
     }
+    if (api_failures_ == 1) {
+        fail_run_recorded_ = false;
+    }
     network_state_.consecutive_ok = 0;
     last_fetch_fail_.failures = api_failures_;
     last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    if (policy::fetchFailIsNew(last_recorded_fail_, last_fetch_fail_, api_failures_)) {
+    if (policy::isSingleRefusal(last_fetch_fail_)) {
+        eventlog::FetchRefusedPayload payload { last_fetch_fail_.free_internal };
+        eventLogRecordPayload(eventlog::RecordType::FETCH_REFUSED, payload);
+    }
+    else if (policy::fetchFailIsNew(last_recorded_fail_, last_fetch_fail_, fail_run_recorded_)) {
         eventLogRecordPayload(eventlog::RecordType::FETCH_FAIL, last_fetch_fail_);
         last_recorded_fail_ = last_fetch_fail_;
+        fail_run_recorded_ = true;
     }
 
     auto error = static_cast<eventlog::FetchError>(last_fetch_fail_.error);
