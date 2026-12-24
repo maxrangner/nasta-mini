@@ -2,12 +2,11 @@
 #include "esp_log.h"
 #include "settings_storage.h"
 #include "event_log.h"
+#include "problem_codes.h"
 #include <string.h>
 
 static const char *TAG = "system manager";
 static constexpr uint32_t kControlQueueSendTimeoutMs = 10;
-static constexpr uint8_t kCodeStorageFailure = 52;
-static constexpr uint8_t kCodeRepeatedRestarts = 53;
 static constexpr uint32_t kHoldFillStartMs = 500;
 static constexpr size_t kBootsChecked = 8;
 
@@ -52,7 +51,7 @@ void SystemManager::init() {
     repeated_crashes_ = eventlog::hasRepeatedCrashes(boots, boot_count);
     if (repeated_crashes_) {
         ESP_LOGW(TAG, "Repeated restarts detected");
-        saveStateValue(kStateKeySetupFailure, kCodeRepeatedRestarts);
+        saveStateValue(kStateKeySetupFailure, policy::kCodeRepeatedRestarts);
     }
 
     button_service_init();
@@ -249,7 +248,7 @@ void SystemManager::handleSetupConfig(const SetupConfig& setup_config, uint32_t 
 
     if (!saved) {
         ESP_LOGW(TAG, "Setup config not saved");
-        local_problem_code_ = kCodeStorageFailure;
+        local_problem_code_ = policy::kCodeStorageFailure;
         display_->playAnimation(DisplayAnimation::NONE);
         updateScreen(xTaskGetTickCount());
         return;

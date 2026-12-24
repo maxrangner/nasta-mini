@@ -1,5 +1,7 @@
 #include "screen_policy.h"
 
+#include "problem_codes.h"
+
 namespace screen {
 
 bool operator==(const Screen& a, const Screen& b) {
@@ -43,7 +45,7 @@ Screen decide(const Inputs& in) {
         return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, in.problem_code);
     }
     if (in.repeated_crashes) {
-        return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, 53);
+        return problemScreen(ProblemSymbol::BANG, ProblemWord::NONE, policy::kCodeRepeatedRestarts);
     }
 
     // Internal failure: `x` and the code, no word.

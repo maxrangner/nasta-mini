@@ -6,7 +6,7 @@
 #include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
-#include "app_context.h"
+#include "firmware_version.h"
 #include "event_log.h"
 
 static const char *TAG = "system init";
@@ -34,7 +34,7 @@ void systemInit()
     }
     ESP_ERROR_CHECK(ret);
 
-    eventLogInit(kFirmwareVersion, nvs_erased);
+    eventLogInit(firmwareVersion(), nvs_erased);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 

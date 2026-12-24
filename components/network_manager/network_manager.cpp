@@ -91,26 +91,17 @@ bool NetworkManager::buildApiUrl() {
         transport_filter_log
     );
 
-    if (transport_filter[0] == '\0') {
-        int written = snprintf(
-            api_url_,
-            sizeof(api_url_),
-            "https://transport.integration.sl.se/v1/sites/%lu/departures?forecast=500",
-            static_cast<unsigned long>(applied_settings_.site.site_id)
-        );
-
-        return written > 0 && written < sizeof(api_url_);
-    }
-
+    // SL filters by transport when the settings name one.
     int written = snprintf(
         api_url_,
         sizeof(api_url_),
-        "https://transport.integration.sl.se/v1/sites/%lu/departures?transport=%s&forecast=500",
+        "https://transport.integration.sl.se/v1/sites/%lu/departures?forecast=500%s%s",
         static_cast<unsigned long>(applied_settings_.site.site_id),
+        transport_filter[0] != '\0' ? "&transport=" : "",
         transport_filter
     );
 
-    return written > 0 && written < sizeof(api_url_);
+    return written > 0 && written < static_cast<int>(sizeof(api_url_));
 }
 
 // Wi-Fi init runs in the network task and is retried until it works, so a

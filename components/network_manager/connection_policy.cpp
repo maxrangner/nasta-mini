@@ -18,14 +18,27 @@ uint32_t retryDelayMs(uint32_t failures) {
     }
 }
 
-// Reason codes from wifi_err_reason_t (esp_wifi_types_generic.h, IDF 5.5).
+// Wi-Fi disconnect reasons, from wifi_err_reason_t (esp_wifi_types_generic.h,
+// IDF 5.5). Named here so the rules stay host-testable without the IDF.
+static constexpr uint8_t kReasonAuthExpire = 2;
+static constexpr uint8_t kReason4wayHandshakeTimeout = 15;
+static constexpr uint8_t kReason8021xAuthFailed = 23;
+static constexpr uint8_t kReasonMissingAcks = 34;
+static constexpr uint8_t kReasonBeaconTimeout = 200;
+static constexpr uint8_t kReasonNoApFound = 201;
+static constexpr uint8_t kReasonAuthFail = 202;
+static constexpr uint8_t kReasonHandshakeTimeout = 204;
+static constexpr uint8_t kReasonNoApWithCompatibleSecurity = 210;
+static constexpr uint8_t kReasonNoApInAuthmodeThreshold = 211;
+static constexpr uint8_t kReasonNoApInRssiThreshold = 212;
+
 static bool mayMeanWrongPassword(uint8_t reason) {
     switch (reason) {
-        case 2:    // AUTH_EXPIRE
-        case 15:   // 4WAY_HANDSHAKE_TIMEOUT
-        case 23:   // 802_1X_AUTH_FAILED
-        case 202:  // AUTH_FAIL
-        case 204:  // HANDSHAKE_TIMEOUT
+        case kReasonAuthExpire:
+        case kReason4wayHandshakeTimeout:
+        case kReason8021xAuthFailed:
+        case kReasonAuthFail:
+        case kReasonHandshakeTimeout:
             return true;
         default:
             return false;
@@ -34,10 +47,10 @@ static bool mayMeanWrongPassword(uint8_t reason) {
 
 static bool isNotFound(uint8_t reason) {
     switch (reason) {
-        case 201:  // NO_AP_FOUND
-        case 210:  // NO_AP_FOUND_W_COMPATIBLE_SECURITY
-        case 211:  // NO_AP_FOUND_IN_AUTHMODE_THRESHOLD
-        case 212:  // NO_AP_FOUND_IN_RSSI_THRESHOLD
+        case kReasonNoApFound:
+        case kReasonNoApWithCompatibleSecurity:
+        case kReasonNoApInAuthmodeThreshold:
+        case kReasonNoApInRssiThreshold:
             return true;
         default:
             return false;
@@ -45,7 +58,7 @@ static bool isNotFound(uint8_t reason) {
 }
 
 static bool isSignalLoss(uint8_t reason) {
-    return reason == 200 /* BEACON_TIMEOUT */ || reason == 34 /* MISSING_ACKS */;
+    return reason == kReasonBeaconTimeout || reason == kReasonMissingAcks;
 }
 
 uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, uint32_t down_ms) {

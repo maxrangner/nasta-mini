@@ -2,6 +2,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "app_context.h"
+#include "firmware_version.h"
 #include "display.h"
 #include "system_manager.h"
 #include "network_manager.h"
@@ -12,7 +13,7 @@ const char* TAG = "main";
 
 extern "C" void app_main(void)
 {
-    ESP_LOGI(TAG, "Nästa Mini - Booting firmware version %s", kFirmwareVersion);
+    ESP_LOGI(TAG, "Nästa Mini - Booting firmware version %s", firmwareVersion());
     systemInit();
 
     static Queues queues = {

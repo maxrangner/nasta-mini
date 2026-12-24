@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include "message_types.h"
 #include "app_context.h"
+#include "firmware_version.h"
 #include "settings_storage.h"
 #include "portal_http.h"
 #include "setup_api.h"
@@ -163,7 +164,7 @@ static esp_err_t handleState(httpd_req_t* req) {
              "{\"token\":\"%s\",\"version\":\"%s\",\"ssid\":\"%s\",\"has_password\":%s,"
              "\"site_id\":%lu,\"transport\":\"%s\",\"direction\":%u,\"walk_time\":%u,"
              "\"brightness\":\"%s\",\"arrows\":\"%s\",\"rotate\":\"%s\",\"failure\":%lu}",
-             s_token, kFirmwareVersion, ssid,
+             s_token, firmwareVersion(), ssid,
              s_setup_settings.wifi.password[0] != '\0' ? "true" : "false",
              static_cast<unsigned long>(s_setup_settings.site.site_id),
              setupapi::transportValue(s_setup_settings.site.transport_filter),
@@ -515,7 +516,7 @@ static esp_err_t handleDiagnostics(httpd_req_t* req) {
     }
 
     char line[160];
-    snprintf(line, sizeof(line), "Nasta Mini %s, boot %lu, up %lld s", kFirmwareVersion,
+    snprintf(line, sizeof(line), "Nasta Mini %s, boot %lu, up %lld s", firmwareVersion(),
              static_cast<unsigned long>(eventLogBootCount()),
              static_cast<long long>(esp_timer_get_time() / 1000000));
     diagnosticsAdd(&text, line);
