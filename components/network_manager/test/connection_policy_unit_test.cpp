@@ -79,3 +79,35 @@ void test_wifi_test_outcome_names_the_problem(void) {
     TEST_ASSERT_EQUAL(WifiTestOutcome::NO_ANSWER, wifiTestOutcome(200));
     TEST_ASSERT_EQUAL(WifiTestOutcome::NO_ANSWER, wifiTestOutcome(0));
 }
+
+void test_fetch_fail_recorded_when_it_starts_or_changes(void)
+{
+    eventlog::FetchFailPayload last {};
+    last.error = static_cast<uint8_t>(eventlog::FetchError::CONNECT);
+    last.esp_err = -1;
+    eventlog::FetchFailPayload now = last;
+
+    // The first failure always, then the same failure never again.
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 1));
+    now.failures = 7;
+    now.free_internal = 12345;
+    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, 7));
+
+    // A different error, status or esp_err is a new record.
+    now.error = static_cast<uint8_t>(eventlog::FetchError::TIMEOUT);
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    now = last;
+    now.http_status = 503;
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    now = last;
+    now.esp_err = -2;
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+
+    // A body appearing is new; a body of another size is not.
+    now = last;
+    now.body_size = 900;
+    TEST_ASSERT_TRUE(fetchFailIsNew(last, now, 8));
+    last.body_size = 900;
+    now.body_size = 1200;
+    TEST_ASSERT_FALSE(fetchFailIsNew(last, now, 9));
+}

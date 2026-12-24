@@ -11,7 +11,7 @@ static constexpr uint8_t kReasonAuthFail = 202;
 // Starts a machine and brings the link up at t = 1 s.
 static ConnectionMachine connectedMachine(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     machine.onEvent(LinkEvent::ASSOCIATED, 0, 500);
     machine.onEvent(LinkEvent::GOT_IP, 0, 1000);
     machine.takeLinkCameUp();
@@ -21,7 +21,7 @@ static ConnectionMachine connectedMachine(void) {
 
 void test_machine_retries_immediately_then_after_5_s(void) {
     ConnectionMachine machine;
-    TEST_ASSERT_EQUAL(WifiAction::RESTART, machine.start(0, true));
+    TEST_ASSERT_EQUAL(WifiAction::RESTART, machine.start(0, true, false));
 
     machine.onEvent(LinkEvent::DISCONNECTED, kReasonNoApFound, 2000);
     TEST_ASSERT_EQUAL_UINT32(1, machine.failures());
@@ -51,7 +51,7 @@ void test_machine_link_up_and_lost_reconnects_at_once(void) {
 
 void test_machine_synchronous_error_restarts_next_time(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     machine.onActionFailed(WifiAction::RESTART, 0);
     TEST_ASSERT_EQUAL_UINT32(1, machine.failures());
     TEST_ASSERT_EQUAL(WifiAction::RESTART, machine.tick(0, false, false));
@@ -64,7 +64,7 @@ void test_machine_synchronous_error_restarts_next_time(void) {
 
 void test_machine_lost_event_is_caught_by_the_attempt_deadline(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     // No event ever arrives.
     TEST_ASSERT_EQUAL(WifiAction::NONE, machine.tick(ConnectionMachine::kAttemptDeadlineMs, false, false));
     TEST_ASSERT_EQUAL_UINT32(0, machine.failures());
@@ -107,7 +107,7 @@ void test_machine_associated_without_ip_disconnects_later(void) {
 
 void test_machine_missed_got_ip_is_caught_by_the_check(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     machine.onEvent(LinkEvent::ASSOCIATED, 0, 500);
     machine.tick(2000, true, true);
     TEST_ASSERT_TRUE(machine.linkUp());
@@ -116,7 +116,7 @@ void test_machine_missed_got_ip_is_caught_by_the_check(void) {
 
 void test_machine_no_ip_deadline_disconnects_and_ignores_its_own_event(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     machine.onEvent(LinkEvent::ASSOCIATED, 0, 1000);
     TEST_ASSERT_EQUAL(WifiAction::NONE, machine.tick(1000 + ConnectionMachine::kNoIpDeadlineMs, true, false));
     TEST_ASSERT_EQUAL(WifiAction::DISCONNECT,
@@ -138,7 +138,7 @@ void test_machine_lost_ip_disconnects_and_reconnects(void) {
 
 void test_machine_never_gives_up(void) {
     ConnectionMachine machine;
-    machine.start(0, true);
+    machine.start(0, true, false);
     uint32_t now = 0;
     for (int i = 0; i < 1000; i++) {
         machine.onEvent(LinkEvent::DISCONNECTED, kReasonNoApFound, now);
@@ -151,7 +151,7 @@ void test_machine_never_gives_up(void) {
 
 void test_machine_wrong_password_on_new_settings_shows_setup_needed(void) {
     ConnectionMachine machine;
-    machine.start(0, false);
+    machine.start(0, false, false);
     uint32_t now = 0;
     for (uint32_t i = 0; i < kSettingsProblemAttempts; i++) {
         TEST_ASSERT_NOT_EQUAL(kCodePasswordRejected, machine.problemCode(now));
@@ -171,4 +171,18 @@ void test_machine_wrong_password_on_new_settings_shows_setup_needed(void) {
         machine.onEvent(LinkEvent::DISCONNECTED, kReasonAuthFail, now);
     }
     TEST_ASSERT_NOT_EQUAL(kCodePasswordRejected, machine.problemCode(now));
+}
+
+void test_machine_restart_after_setup_test_ignores_its_own_disconnect(void) {
+    // The setup page's Wi-Fi test left the station joined; stopping it for
+    // the normal start reports a disconnect that is not a failure.
+    ConnectionMachine machine;
+    TEST_ASSERT_EQUAL(WifiAction::RESTART, machine.start(0, true, true));
+    machine.onEvent(LinkEvent::DISCONNECTED, 8, 100);
+    TEST_ASSERT_EQUAL_UINT32(0, machine.failures());
+    TEST_ASSERT_EQUAL(WifiAction::NONE, machine.tick(200, false, false));
+
+    // A real failure after that still counts.
+    machine.onEvent(LinkEvent::DISCONNECTED, kReasonNoApFound, 3000);
+    TEST_ASSERT_EQUAL_UINT32(1, machine.failures());
 }

@@ -20,6 +20,8 @@ void test_machine_no_ip_deadline_disconnects_and_ignores_its_own_event(void);
 void test_machine_lost_ip_disconnects_and_reconnects(void);
 void test_machine_never_gives_up(void);
 void test_machine_wrong_password_on_new_settings_shows_setup_needed(void);
+void test_machine_restart_after_setup_test_ignores_its_own_disconnect(void);
+void test_fetch_fail_recorded_when_it_starts_or_changes(void);
 
 void setUp(void)
 {
@@ -53,6 +55,8 @@ int main(void)
     RUN_TEST(test_machine_lost_ip_disconnects_and_reconnects);
     RUN_TEST(test_machine_never_gives_up);
     RUN_TEST(test_machine_wrong_password_on_new_settings_shows_setup_needed);
+    RUN_TEST(test_machine_restart_after_setup_test_ignores_its_own_disconnect);
+    RUN_TEST(test_fetch_fail_recorded_when_it_starts_or_changes);
 
     return UNITY_END();
 }

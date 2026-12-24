@@ -15,6 +15,19 @@ static int64_t daysFromCivil(int year, unsigned month, unsigned day) {
     return static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
 }
 
+// The reverse (civil_from_days, same source): a date from days since 1970-01-01.
+static void civilFromDays(int64_t days, int* year, unsigned* month, unsigned* day) {
+    days += 719468;
+    const int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+    const unsigned doe = static_cast<unsigned>(days - era * 146097);
+    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const unsigned mp = (5 * doy + 2) / 153;
+    *day = doy - (153 * mp + 2) / 5 + 1;
+    *month = mp < 10 ? mp + 3 : mp - 9;
+    *year = static_cast<int>(yoe + era * 400 + (*month <= 2 ? 1 : 0));
+}
+
 bool parseHttpDate(const char* text, uint32_t* epoch_s) {
     if (text == nullptr || epoch_s == nullptr) {
         return false;
@@ -360,6 +373,54 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
 
     if (out[0] == '\0') {
         snprintf(out, out_len, "%s", recordTypeName(static_cast<RecordType>(record.header.type)));
+    }
+}
+
+void formatRecordLine(const Record& record, ClockAnchor* clock, char* out, size_t out_len) {
+    if (out == nullptr || out_len == 0) {
+        return;
+    }
+    out[0] = '\0';
+
+    const RecordHeader& header = record.header;
+    if (clock != nullptr && static_cast<RecordType>(header.type) == RecordType::TIME_ANCHOR) {
+        TimeAnchorPayload p {};
+        if (readPayload(record, &p)) {
+            clock->known = true;
+            clock->boot = header.boot;
+            clock->uptime_s = header.uptime_s;
+            clock->epoch_s = p.epoch_s;
+        }
+    }
+
+    uint32_t up = header.uptime_s;
+    int n = snprintf(out, out_len, "boot %u  up %lu:%02lu:%02lu  ", header.boot,
+                     static_cast<unsigned long>(up / 3600),
+                     static_cast<unsigned long>(up / 60 % 60),
+                     static_cast<unsigned long>(up % 60));
+
+    if (clock != nullptr && clock->known && clock->boot == header.boot && n > 0 &&
+        static_cast<size_t>(n) < out_len) {
+        int64_t epoch = static_cast<int64_t>(clock->epoch_s) + header.uptime_s - clock->uptime_s;
+        int64_t days = epoch / 86400;
+        int64_t seconds = epoch % 86400;
+        int year = 0;
+        unsigned month = 0;
+        unsigned day = 0;
+        civilFromDays(days, &year, &month, &day);
+        n += snprintf(out + n, out_len - n, "%04d-%02u-%02u %02u:%02u:%02u UTC  ", year, month, day,
+                      static_cast<unsigned>(seconds / 3600), static_cast<unsigned>(seconds / 60 % 60),
+                      static_cast<unsigned>(seconds % 60));
+    }
+
+    if (n > 0 && static_cast<size_t>(n) < out_len) {
+        describeRecord(record, out + n, out_len - n);
+        n += static_cast<int>(strlen(out + n));
+    }
+
+    // repeat = extra identical events folded into this record.
+    if (header.repeat > 0 && n > 0 && static_cast<size_t>(n) < out_len) {
+        snprintf(out + n, out_len - n, "  (x%u)", header.repeat + 1);
     }
 }
 

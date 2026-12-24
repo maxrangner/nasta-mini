@@ -265,3 +265,48 @@ void test_describeRecord_handles_long_crash_backtrace(void)
     TEST_ASSERT_TRUE(strlen(text) < sizeof(text));
     TEST_ASSERT_NOT_NULL(strstr(text, "networkTas"));
 }
+
+void test_formatRecordLine_adds_boot_uptime_clock_and_repeats(void)
+{
+    ClockAnchor clock;
+    char text[256];
+
+    // Before the clock is known: boot and uptime only.
+    WifiDisconnectPayload lost {};
+    lost.reason = 200;
+    Record early {};
+    makeRecord(&early, RecordType::WIFI_DISCONNECT, &lost, sizeof(lost));
+    early.header.boot = 12;
+    early.header.uptime_s = 50;
+    formatRecordLine(early, &clock, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING_LEN("boot 12  up 0:00:50  Wi-Fi lost", text, 31);
+    TEST_ASSERT_NULL(strstr(text, "UTC"));
+
+    // The clock from SL: 2026-12-22 21:30:00 UTC at uptime 100 s.
+    TimeAnchorPayload anchor { 1797975000u };
+    Record clock_record {};
+    makeRecord(&clock_record, RecordType::TIME_ANCHOR, &anchor, sizeof(anchor));
+    clock_record.header.boot = 12;
+    clock_record.header.uptime_s = 100;
+    formatRecordLine(clock_record, &clock, text, sizeof(text));
+    TEST_ASSERT_NOT_NULL(strstr(text, "2026-12-22 21:30:00 UTC"));
+
+    // An hour later, five identical drops folded into one record.
+    Record later = early;
+    later.header.uptime_s = 3700;
+    later.header.repeat = 4;
+    formatRecordLine(later, &clock, text, sizeof(text));
+    TEST_ASSERT_NOT_NULL(strstr(text, "boot 12  up 1:01:40  2026-12-22 22:30:00 UTC  Wi-Fi lost"));
+    TEST_ASSERT_NOT_NULL(strstr(text, "(x5)"));
+
+    // The next boot has no clock until its own anchor.
+    Record next_boot = early;
+    next_boot.header.boot = 13;
+    formatRecordLine(next_boot, &clock, text, sizeof(text));
+    TEST_ASSERT_NULL(strstr(text, "UTC"));
+
+    // Short buffers truncate, never overflow.
+    char tiny[20];
+    formatRecordLine(later, &clock, tiny, sizeof(tiny));
+    TEST_ASSERT_TRUE(strlen(tiny) < sizeof(tiny));
+}

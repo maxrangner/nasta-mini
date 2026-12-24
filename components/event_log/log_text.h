@@ -24,4 +24,18 @@ const char* fetchErrorName(uint8_t error);
 // of phones.
 void describeRecord(const Record& record, char* out, size_t out_len);
 
+// Wall time for one boot, taken from that boot's TIME_ANCHOR record.
+struct ClockAnchor {
+    bool known = false;
+    uint16_t boot = 0;
+    uint32_t uptime_s = 0;
+    uint32_t epoch_s = 0;
+};
+
+// One line of the diagnostics, for records read oldest first:
+// "boot 12  up 1:00:05  2026-12-22 21:30:05 UTC  Wi-Fi lost: ...  (x5)".
+// The UTC time shows once the boot's clock is known; clock is updated
+// from TIME_ANCHOR records as they pass.
+void formatRecordLine(const Record& record, ClockAnchor* clock, char* out, size_t out_len);
+
 }  // namespace eventlog

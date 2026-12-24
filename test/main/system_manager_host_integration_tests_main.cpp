@@ -24,6 +24,8 @@ void test_system_manager_lockout_without_settings_shows_bang_until_pressed(void)
 void test_system_manager_save_answers_the_page_then_leaves_setup(void);
 void test_system_manager_failed_save_is_reported_to_the_page(void);
 void test_system_manager_display_preview_rolls_back_unless_saved(void);
+void test_system_manager_holding_the_button_in_setup_keeps_the_code(void);
+void test_system_manager_failed_save_clears_when_setup_is_cancelled(void);
 
 int main(void)
 {
@@ -53,6 +55,8 @@ int main(void)
     RUN_TEST(test_system_manager_save_answers_the_page_then_leaves_setup);
     RUN_TEST(test_system_manager_failed_save_is_reported_to_the_page);
     RUN_TEST(test_system_manager_display_preview_rolls_back_unless_saved);
+    RUN_TEST(test_system_manager_holding_the_button_in_setup_keeps_the_code);
+    RUN_TEST(test_system_manager_failed_save_clears_when_setup_is_cancelled);
 
     return UNITY_END();
 }

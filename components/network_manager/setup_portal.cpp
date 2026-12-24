@@ -454,6 +454,7 @@ struct DiagnosticsText {
     char* buffer;
     size_t length;
     size_t capacity;
+    eventlog::ClockAnchor clock;
 };
 
 static void diagnosticsAdd(DiagnosticsText* text, const char* line) {
@@ -467,9 +468,10 @@ static void diagnosticsAdd(DiagnosticsText* text, const char* line) {
 }
 
 static bool addRecordLine(const eventlog::Record& record, void* context) {
-    char line[160];
-    eventlog::describeRecord(record, line, sizeof(line));
-    diagnosticsAdd(static_cast<DiagnosticsText*>(context), line);
+    auto* text = static_cast<DiagnosticsText*>(context);
+    char line[256];
+    eventlog::formatRecordLine(record, &text->clock, line, sizeof(line));
+    diagnosticsAdd(text, line);
     return true;
 }
 
@@ -483,7 +485,7 @@ static esp_err_t handleDiagnostics(httpd_req_t* req) {
 
     static constexpr size_t kCapacity = 256 * 1024;
     DiagnosticsText text { static_cast<char*>(heap_caps_malloc(kCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)),
-                           0, kCapacity };
+                           0, kCapacity, {} };
     if (text.buffer == nullptr) {
         return sendJson(req, "503 Service Unavailable", "{\"error\":\"memory\"}");
     }

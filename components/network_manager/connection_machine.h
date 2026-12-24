@@ -30,7 +30,9 @@ public:
     static constexpr uint32_t kLinkCheckGraceMs = 3 * 1000;   // link check vs. a late event
 
     // New settings: a full start. ever_connected: these settings worked before.
-    WifiAction start(uint32_t now_ms, bool ever_connected);
+    // station_associated: the station is joined to a router now (e.g. after
+    // the setup page's Wi-Fi test), so the restart's disconnect is ours.
+    WifiAction start(uint32_t now_ms, bool ever_connected, bool station_associated);
     WifiAction onEvent(LinkEvent event, uint8_t reason, uint32_t now_ms);
     // The last action's call returned an error.
     void onActionFailed(WifiAction action, uint32_t now_ms);

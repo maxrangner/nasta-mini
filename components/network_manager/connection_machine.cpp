@@ -8,8 +8,8 @@ static bool reached(uint32_t now_ms, uint32_t at_ms) {
     return static_cast<int32_t>(now_ms - at_ms) >= 0;
 }
 
-WifiAction ConnectionMachine::start(uint32_t now_ms, bool ever_connected) {
-    bool was_associated = link_up_ || associated_;
+WifiAction ConnectionMachine::start(uint32_t now_ms, bool ever_connected, bool station_associated) {
+    bool was_associated = link_up_ || associated_ || station_associated;
     *this = ConnectionMachine {};
     ever_connected_ = ever_connected;
     down_since_ = now_ms;

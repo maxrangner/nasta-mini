@@ -44,6 +44,7 @@ class NetworkManager {
 
     // Setup page jobs (network_setup.cpp), one at a time.
     bool scan_running_ = false;
+    TickType_t scan_started_ = 0;
     bool test_running_ = false;
     bool test_ignore_disconnect_ = false;
     TickType_t test_started_ = 0;
@@ -70,6 +71,7 @@ class NetworkManager {
     bool health_recorded_ = false;
     uint32_t last_body_size_ = 0;
     eventlog::FetchFailPayload last_fetch_fail_ {};
+    eventlog::FetchFailPayload last_recorded_fail_ {};   // the last FETCH_FAIL written to the log
 
     char* api_buffer = nullptr;
     char api_url_[kMaxApiUrlLength_] = {};

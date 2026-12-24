@@ -106,6 +106,19 @@ WifiTestOutcome wifiTestOutcome(uint8_t reason) {
     return WifiTestOutcome::NO_ANSWER;
 }
 
+bool fetchFailIsNew(const eventlog::FetchFailPayload& last_recorded,
+                    const eventlog::FetchFailPayload& now, uint8_t failures) {
+    if (failures <= 1) {
+        return true;
+    }
+    bool had_body = last_recorded.body_size > 0;
+    bool has_body = now.body_size > 0;
+    return now.error != last_recorded.error ||
+           now.http_status != last_recorded.http_status ||
+           now.esp_err != last_recorded.esp_err ||
+           has_body != had_body;
+}
+
 bool isStopRejectedStatus(int http_status) {
     return http_status == 400 || http_status == 404;
 }

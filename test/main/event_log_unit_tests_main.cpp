@@ -11,6 +11,7 @@ void test_parseHttpDate_reads_sl_date_header(void);
 void test_uptimeFromLogTail_uses_last_log_line(void);
 void test_describeRecord_explains_disconnect_without_secrets(void);
 void test_describeRecord_handles_long_crash_backtrace(void);
+void test_formatRecordLine_adds_boot_uptime_clock_and_repeats(void);
 
 void setUp(void)
 {
@@ -35,6 +36,7 @@ int main(void)
     RUN_TEST(test_uptimeFromLogTail_uses_last_log_line);
     RUN_TEST(test_describeRecord_explains_disconnect_without_secrets);
     RUN_TEST(test_describeRecord_handles_long_crash_backtrace);
+    RUN_TEST(test_formatRecordLine_adds_boot_uptime_clock_and_repeats);
 
     return UNITY_END();
 }

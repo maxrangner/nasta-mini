@@ -22,6 +22,7 @@
 static const char* TAG = "network setup";
 
 static constexpr uint32_t kWifiTestTimeoutMs = 20 * 1000;
+static constexpr uint32_t kScanTimeoutMs = 15 * 1000;
 static constexpr uint32_t kProgressPingMs = 30 * 1000;
 static constexpr int64_t kDownloadBudgetUs = 50 * 1000;   // per loop, DNS is served in between
 static constexpr const char* kStopListUrl = "https://transport.integration.sl.se/v1/sites?expand=false";
@@ -31,7 +32,8 @@ static uint32_t elapsedMs(TickType_t now, TickType_t since) {
 }
 
 void NetworkManager::startSetupMode() {
-    if (mode_ == Mode::SETUP) {
+    // Already running. After SETUP_ERROR a new button press tries again.
+    if (mode_ == Mode::SETUP && network_state_.status != NetworkStatus::SETUP_ERROR) {
         return;
     }
     mode_ = Mode::SETUP;
@@ -243,13 +245,19 @@ void NetworkManager::processSetupJobs(TickType_t now) {
 
     if (test_running_) {
         if (elapsedMs(now, test_started_) >= kWifiTestTimeoutMs) {
-            test_ignore_disconnect_ = true;
+            // No ignore flag here: the driver may send no event at all, and
+            // once the test has ended a late disconnect changes nothing.
             wifi_interface_.disconnect();
             finishWifiTest(setupjobs::WifiTest::NO_ANSWER);
         }
         return;
     }
     if (scan_running_) {
+        // The scan-done event can be lost: read what the driver has.
+        if (elapsedMs(now, scan_started_) >= kScanTimeoutMs) {
+            ESP_LOGW(TAG, "No scan-done event, reading the results anyway");
+            finishScan();
+        }
         return;
     }
 
@@ -317,6 +325,7 @@ void NetworkManager::startScan() {
         return;
     }
     scan_running_ = true;
+    scan_started_ = xTaskGetTickCount();
 }
 
 // Nearby networks for the page: one entry per name (the strongest), best first.
@@ -367,6 +376,7 @@ void NetworkManager::finishScan() {
 // Tries the Wi-Fi details while the page stays open. Kept in RAM only
 // (WIFI_STORAGE_RAM); nothing is saved, whatever the result.
 void NetworkManager::startWifiTest(const WifiSettings& wifi, TickType_t now) {
+    test_ignore_disconnect_ = false;
     if (sta_connected_) {
         test_ignore_disconnect_ = true;
         wifi_interface_.disconnect();
@@ -415,6 +425,18 @@ void NetworkManager::failStopListDownload(const char* why) {
 
 // SL's full stop list, streamed into flash (never held in RAM).
 void NetworkManager::startStopListDownload() {
+    // A download first erases the stored list, so only fetch when there is
+    // none (the page only offers it then, but a second tab could ask).
+    uint32_t stored = stopstore::storedCount();
+    if (stored > 0) {
+        setupjobs::State* jobs = setupjobs::lock();
+        jobs->stops = setupjobs::JobState::DONE;
+        jobs->stops_percent = 100;
+        jobs->stops_count = stored;
+        setupjobs::unlock();
+        return;
+    }
+
     if (!sta_connected_) {
         failStopListDownload("no internet (test Wi-Fi first)");
         return;

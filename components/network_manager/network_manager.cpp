@@ -136,7 +136,7 @@ bool NetworkManager::ensureWifi(TickType_t now) {
 
     wifi_ready_ = true;
     if (mode_ == Mode::NORMAL) {
-        runWifiAction(connection_.start(nowMs(now), ever_connected_), now);
+        runWifiAction(connection_.start(nowMs(now), ever_connected_, wifi_interface_.linkStatus().associated), now);
         publishConnection(now);
     }
     else if (mode_ == Mode::SETUP) {
@@ -194,7 +194,7 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
 
     if (wifi_ready_) {
         TickType_t now = xTaskGetTickCount();
-        runWifiAction(connection_.start(nowMs(now), ever_connected_), now);
+        runWifiAction(connection_.start(nowMs(now), ever_connected_, wifi_interface_.linkStatus().associated), now);
         publishConnection(now);
     }
 }
@@ -400,7 +400,10 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     network_state_.consecutive_ok = 0;
     last_fetch_fail_.failures = api_failures_;
     last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-    eventLogRecordPayload(eventlog::RecordType::FETCH_FAIL, last_fetch_fail_);
+    if (policy::fetchFailIsNew(last_recorded_fail_, last_fetch_fail_, api_failures_)) {
+        eventLogRecordPayload(eventlog::RecordType::FETCH_FAIL, last_fetch_fail_);
+        last_recorded_fail_ = last_fetch_fail_;
+    }
 
     auto error = static_cast<eventlog::FetchError>(last_fetch_fail_.error);
     bool dns_failed = last_fetch_fail_.esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME;
@@ -531,7 +534,7 @@ bool NetworkManager::apiFetch() {
         return failFetch(nullptr, FetchError::NO_BUFFER, 0, ESP_ERR_NO_MEM, 0);
     }
 
-    ESP_LOGI(TAG, "Fetching API");
+    ESP_LOGD(TAG, "Fetching API");
 
     esp_http_client_handle_t client = esp_http_client_init(&http_cfg_);
     if (!client) {
@@ -635,7 +638,7 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out, 
         return false;
     }
 
-    ESP_LOGI(TAG, "Parsing json");
+    ESP_LOGD(TAG, "Parsing json");
 
     if (!jsonNestingWithin(buffer, kMaxJsonNesting_)) {
         ESP_LOGW(TAG, "JSON nests too deep");
@@ -660,7 +663,7 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out, 
     Departures new_departures {};
     
     int count = cJSON_GetArraySize(departures);
-    ESP_LOGI(TAG, "Departures: %d", count);
+    ESP_LOGD(TAG, "Departures: %d", count);
 
     for (int i = 0; i < count; i++) {
         cJSON* departure = cJSON_GetArrayItem(departures, i);
@@ -718,7 +721,7 @@ bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out, 
         new_departure.id = id_json->valueint;
         direction_departures.departures[direction_departures.count] = new_departure;
 
-        ESP_LOGI(TAG, "Parsed departure (dir %d):        %d. %s %s", new_departure.direction_code, new_departure.id, new_departure.destination, new_departure.display);
+        ESP_LOGD(TAG, "Parsed departure (dir %d):        %d. %s %s", new_departure.direction_code, new_departure.id, new_departure.destination, new_departure.display);
         direction_departures.count++;
     }
     *departures_out = new_departures;

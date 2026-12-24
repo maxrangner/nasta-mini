@@ -747,3 +747,34 @@ void test_system_manager_display_preview_rolls_back_unless_saved(void)
     TEST_ASSERT_EQUAL(DisplayBrightness::HIGH, display_state.brightness);
     TEST_ASSERT_FALSE(display_state.rotate_display_180);
 }
+
+void test_system_manager_holding_the_button_in_setup_keeps_the_code(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSetupCode("01234567");
+    drainNetworkQueue();
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdFALSE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL_STRING("01234567", currentDisplayState().setup_code);
+}
+
+void test_system_manager_failed_save_clears_when_setup_is_cancelled(void)
+{
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    drainNetworkQueue();
+    save_settings_result = false;
+    SystemManagerHostTestAccess::handleEvent(*system_manager, makeSaveEvent(9));
+    drainNetworkQueue();
+    TEST_ASSERT_EQUAL_UINT8(52, currentDisplayState().problem_code);
+
+    // A short press still cancels setup, and `x` 52 goes with it.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    NetworkCommand command {};
+    TEST_ASSERT_EQUAL(pdTRUE, xQueueReceive(test_queues.network_in_queue, &command, 0));
+    TEST_ASSERT_EQUAL(NetworkCommandType::START_NORMAL_MODE, command.type);
+    DisplayState display_state = currentDisplayState();
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, display_state.system_state);
+    TEST_ASSERT_EQUAL_UINT8(0, display_state.problem_code);
+}

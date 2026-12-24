@@ -133,6 +133,7 @@ void SystemManager::startRuntime() {
 }
 
 void SystemManager::startNormalMode() {
+    local_problem_code_ = 0;
     memset(setup_code_, 0, sizeof(setup_code_));
     preview_active_ = false;
     leave_setup_pending_ = false;
@@ -174,22 +175,25 @@ void SystemManager::handleSetupLockout() {
 }
 
 void SystemManager::handleShortPress() {
+    // In setup, a short press cancels it, but only when there are settings to
+    // go back to; without them setup stays open until it's finished.
+    bool in_setup = network_state_.status == NetworkStatus::SETUP ||
+                    network_state_.status == NetworkStatus::SETUP_ERROR;
+    if (in_setup && decideBootMode(settings_) == BootMode::NORMAL) {
+        ESP_LOGI(TAG, "Button cancelled setup");
+        logSetupEnd(eventlog::SetupEndReason::CANCELLED);
+        startNormalMode();
+        updateScreen(xTaskGetTickCount());
+        return;
+    }
+
     // On a problem, a short press shows its code for 3 s.
     if (screen_.state == SystemState::PROBLEM && screen_.code != 0) {
         display_->playAnimation(DisplayAnimation::SHOW_CODE);
         return;
     }
 
-    // In setup, a short press cancels it, but only when there are settings to
-    // go back to; without them setup stays open until it's finished.
-    if (network_state_.status == NetworkStatus::SETUP ||
-        network_state_.status == NetworkStatus::SETUP_ERROR) {
-        if (decideBootMode(settings_) == BootMode::NORMAL) {
-            ESP_LOGI(TAG, "Button cancelled setup");
-            logSetupEnd(eventlog::SetupEndReason::CANCELLED);
-            startNormalMode();
-            updateScreen(xTaskGetTickCount());
-        }
+    if (in_setup) {
         return;
     }
 
@@ -214,6 +218,13 @@ void SystemManager::handleToggleDirection() {
 }
 
 void SystemManager::handleForceSetup() {
+    // Setup is already open: starting it again would hide the code.
+    if (network_state_.status == NetworkStatus::SETUP) {
+        ESP_LOGI(TAG, "Button held, setup already open");
+        updateScreen(xTaskGetTickCount());
+        return;
+    }
+
     ESP_LOGI(TAG, "Button requested setup mode");
 
     // Opening setup is the answer to `!` 53; the setup page explains.

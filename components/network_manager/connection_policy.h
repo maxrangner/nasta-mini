@@ -41,6 +41,12 @@ uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, 
 // Classifies an SL fetch failure. dns_failed: the host name didn't resolve.
 uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed);
 
+// A run of SL failures is one record in the event log: a new record only for
+// the first failure (failures == 1), or when the error, HTTP status, esp_err
+// or "got a body or not" changes. FETCH_RECOVERED carries the total count.
+bool fetchFailIsNew(const eventlog::FetchFailPayload& last_recorded,
+                    const eventlog::FetchFailPayload& now, uint8_t failures);
+
 // SL rejected the stop: HTTP 400/404 this many times in a row, and no fetch
 // has worked with these settings since boot.
 static constexpr uint32_t kStopRejectedCount = 3;
