@@ -12,6 +12,7 @@
 #include "connection_machine.h"
 #include "setup_jobs.h"
 #include "stop_list.h"
+#include "departure_parser.h"
 
 class NetworkManager {
     static constexpr BaseType_t kTaskCore_ = 1;
@@ -25,8 +26,7 @@ class NetworkManager {
     static constexpr uint32_t kSetupPortalPollInterval_ = 100;
     static constexpr uint32_t kApiTiming_ = 10000;
     static constexpr uint32_t kWifiInitRetryMs_ = 5000;
-    static constexpr size_t kMaxApiBufferSize_ = 256 * 1024;
-    static constexpr size_t kMaxJsonNesting_ = 16;
+    static constexpr uint32_t kMaxBodySize_ = 1024 * 1024;    // guard against a reply that never ends
     static constexpr size_t kMaxApiUrlLength_ = 160;
     static constexpr uint32_t kHealthInterval_ = 15 * 60 * 1000;
 
@@ -69,12 +69,11 @@ class NetworkManager {
     bool app_marked_valid_ = false;
     TickType_t prev_health_ = 0;
     bool health_recorded_ = false;
-    uint32_t last_body_size_ = 0;
     eventlog::FetchFailPayload last_fetch_fail_ {};
     eventlog::FetchFailPayload last_recorded_fail_ {};   // the last FETCH_FAIL written to the log
     bool fail_run_recorded_ = false;    // the current run of failures has a FETCH_FAIL
 
-    char* api_buffer = nullptr;
+    sl::DepartureParser departure_parser_ {};
     char api_url_[kMaxApiUrlLength_] = {};
     DeviceSettings applied_settings_ {};
     httpd_handle_t setup_server_ = nullptr;
@@ -117,9 +116,8 @@ public:
 private:
     static void networkTask(void* pvParameters);
 
-    bool apiFetch();
+    bool apiFetch(sl::DepartureParser* parser);
     bool failFetch(esp_http_client_handle_t client, eventlog::FetchError error,
                    int http_status, esp_err_t err, uint32_t body_size);
     static esp_err_t httpEventHandler(esp_http_client_event_t* event);
-    bool jsonParser(const char* buffer, Departures* departures, TransportMode transport_filter);
 };

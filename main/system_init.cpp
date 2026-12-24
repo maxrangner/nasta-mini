@@ -5,22 +5,10 @@
 #include "esp_event.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
-#include "cJSON.h"
 #include "firmware_version.h"
 #include "event_log.h"
 
 static const char *TAG = "system init";
-
-// cJSON allocates one small block per node, key and string. Small blocks
-// would go to internal RAM first and drain it during a big SL parse, so the
-// whole tree is put in PSRAM instead.
-static void* cjsonMalloc(size_t size) {
-    return heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-}
-
-static void cjsonFree(void* ptr) {
-    heap_caps_free(ptr);
-}
 
 void systemInit()
 {
@@ -37,12 +25,6 @@ void systemInit()
     eventLogInit(firmwareVersion(), nvs_erased);
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-
-    cJSON_Hooks hooks = {
-        .malloc_fn = cjsonMalloc,
-        .free_fn = cjsonFree,
-    };
-    cJSON_InitHooks(&hooks);
 
     ESP_LOGI(TAG, "Free heap: internal %u, PSRAM %u",
         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),

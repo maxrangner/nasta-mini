@@ -4,7 +4,6 @@
 #include "esp_heap_caps.h"
 #include "esp_ota_ops.h"
 #include "esp_tls_errors.h"
-#include "cJSON.h"
 #include "setup_portal.h"
 #include "utils.h"
 #include "event_log.h"
@@ -163,15 +162,6 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
 
     if (!buildApiUrl()) {
         ESP_LOGW(TAG, "Failed to build API URL from settings");
-    }
-
-    if (api_buffer == nullptr) {
-        // PSRAM: the buffer is large and only used by the network task.
-        api_buffer = static_cast<char*>(heap_caps_malloc(kMaxApiBufferSize_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (api_buffer == nullptr) {
-            ESP_LOGW(TAG, "API buffer allocation failed");
-            setProblem(policy::kCodeOutOfMemory);
-        }
     }
 
     http_cfg_ = {};
@@ -349,14 +339,11 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     fetch_now_ = false;
     prev_api_fetch_ = now;
 
-    Departures latest_departures {};
-    bool fetch_ok = apiFetch();
-    if (fetch_ok && !jsonParser(api_buffer, &latest_departures, applied_settings_.site.transport_filter)) {
-        failFetch(nullptr, eventlog::FetchError::BAD_JSON, 200, ESP_OK, last_body_size_);
-        fetch_ok = false;
-    }
+    departure_parser_.reset(applied_settings_.site.transport_filter);
+    bool fetch_ok = apiFetch(&departure_parser_);
 
     if (fetch_ok) {
+        const Departures& latest_departures = departure_parser_.result();
         if (api_failures_ > 0 && fail_run_recorded_) {
             eventlog::FetchRecoveredPayload payload { api_failures_ };
             eventLogRecordPayload(eventlog::RecordType::FETCH_RECOVERED, payload);
@@ -534,12 +521,10 @@ esp_err_t NetworkManager::httpEventHandler(esp_http_client_event_t* event) {
     return ESP_OK;
 }
 
-bool NetworkManager::apiFetch() {
+// One fetch: the reply is handed to the parser piece by piece as it arrives,
+// so it is never held in memory.
+bool NetworkManager::apiFetch(sl::DepartureParser* parser) {
     using eventlog::FetchError;
-
-    if (api_buffer == nullptr) {
-        return failFetch(nullptr, FetchError::NO_BUFFER, 0, ESP_ERR_NO_MEM, 0);
-    }
 
     ESP_LOGD(TAG, "Fetching API");
 
@@ -567,35 +552,13 @@ bool NetworkManager::apiFetch() {
     }
 
     int64_t content_length = esp_http_client_get_content_length(client);
-    if (content_length >= static_cast<int64_t>(kMaxApiBufferSize_)) {
-        return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, static_cast<uint32_t>(content_length));
-    }
-
+    static char chunk[1024];
     uint32_t total_read = 0;
     uint32_t start_tick = xTaskGetTickCount();
     const uint32_t max_wait_ticks = pdMS_TO_TICKS(5000);
 
     while (true) {
-        int32_t bytes_left = static_cast<int32_t>(kMaxApiBufferSize_ - total_read - 1);
-        if (bytes_left <= 0) {
-            return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, total_read);
-        }
-
-        if (content_length > 0) {
-            int64_t remaining = content_length - total_read;
-            if (remaining <= 0) {
-                break;
-            }
-
-            if (remaining < bytes_left) {
-                bytes_left = static_cast<int32_t>(remaining);
-            }
-        }
-
-        int32_t read = esp_http_client_read(client,
-            api_buffer + total_read,
-            bytes_left
-        );
+        int32_t read = esp_http_client_read(client, chunk, sizeof(chunk));
         if (read < 0) {
             return failFetch(client, FetchError::READ, status_code, read, total_read);
         }
@@ -613,11 +576,13 @@ bool NetworkManager::apiFetch() {
         }
 
         total_read += read;
+        if (total_read > kMaxBodySize_) {
+            return failFetch(client, FetchError::TOO_LARGE, status_code, ESP_OK, total_read);
+        }
+        if (!parser->feed(chunk, static_cast<size_t>(read))) {
+            return failFetch(client, FetchError::BAD_JSON, status_code, ESP_OK, total_read);
+        }
         start_tick = xTaskGetTickCount();
-    }
-
-    if (!esp_http_client_is_complete_data_received(client)) {
-        return failFetch(client, FetchError::INCOMPLETE, status_code, ESP_OK, total_read);
     }
 
     if (content_length > 0 && total_read != static_cast<uint32_t>(content_length)) {
@@ -628,110 +593,14 @@ bool NetworkManager::apiFetch() {
         return failFetch(client, FetchError::EMPTY, status_code, ESP_OK, 0);
     }
 
-    api_buffer[total_read] = '\0';
-    last_body_size_ = total_read;
+    // The whole reply arrived but the departures list never ended (or never
+    // started): not SL's format.
+    if (!parser->complete()) {
+        return failFetch(client, FetchError::BAD_JSON, status_code, ESP_OK, total_read);
+    }
+
+    ESP_LOGD(TAG, "Departures in the reply: %u", parser->listed());
     esp_http_client_close(client);
     esp_http_client_cleanup(client);
-    return true;
-}
-
-bool NetworkManager::jsonParser(const char* buffer, Departures* departures_out, TransportMode transport_filter) {
-    if (buffer == nullptr) {
-        ESP_LOGW(TAG, "No API buffer to parse");
-        return false;
-    }
-    if (departures_out == nullptr) {
-        ESP_LOGW(TAG, "No departures output provided");
-        return false;
-    }
-
-    ESP_LOGD(TAG, "Parsing json");
-
-    if (!jsonNestingWithin(buffer, kMaxJsonNesting_)) {
-        ESP_LOGW(TAG, "JSON nests too deep");
-        return false;
-    }
-
-    // cJSON allocates in PSRAM (hooks set in systemInit); a NULL root also
-    // covers running out of memory, which counts as bad API data.
-    cJSON* root = cJSON_Parse(buffer);
-    if (root == nullptr) {
-        ESP_LOGW(TAG, "Error parsing root");
-        return false;
-    }
-    
-    cJSON* departures = cJSON_GetObjectItem(root, "departures");
-    if (departures == nullptr || !cJSON_IsArray(departures)) {
-        ESP_LOGW(TAG, "Error parsing departures");
-        cJSON_Delete(root);
-        return false;
-    }
-    
-    Departures new_departures {};
-    
-    int count = cJSON_GetArraySize(departures);
-    ESP_LOGD(TAG, "Departures: %d", count);
-
-    for (int i = 0; i < count; i++) {
-        cJSON* departure = cJSON_GetArrayItem(departures, i);
-        cJSON* state = cJSON_GetObjectItem(departure, "state");
-        if (!cJSON_IsString(state) || strcmp(state->valuestring, "EXPECTED") != 0) {
-            continue;
-        }
-
-        cJSON* destination_json = cJSON_GetObjectItem(departure, "destination");
-        cJSON* direction_json = cJSON_GetObjectItem(departure, "direction_code");
-        cJSON* display_json = cJSON_GetObjectItem(departure, "display");
-        cJSON* line_json = cJSON_GetObjectItem(departure, "line");
-        cJSON* id_json =
-            cJSON_IsObject(line_json) ? cJSON_GetObjectItem(line_json, "id") : nullptr;
-        cJSON* transport_mode_json =
-            cJSON_IsObject(line_json) ? cJSON_GetObjectItem(line_json, "transport_mode") : nullptr;
-
-        if (!cJSON_IsString(destination_json) ||
-            !cJSON_IsNumber(direction_json) ||
-            !cJSON_IsString(display_json) ||
-            !cJSON_IsString(transport_mode_json) ||
-            !cJSON_IsNumber(id_json)) {
-            continue;
-        }
-
-        int direction = direction_json->valueint;
-        if (direction < 1 || direction > kMaxDepartureDirections) {
-            continue;
-        }
-
-        TransportMode transport_mode = toTransportMode(transport_mode_json->valuestring);
-        if (transport_filter != TransportMode::UNKNOWN && transport_mode != transport_filter) {
-            continue;
-        }
-
-        DirectionDepartures& direction_departures = new_departures.directions[direction - 1];
-        if (direction_departures.count >= kMaxDeparturesPerDirection) {
-            continue;
-        }
-
-        Departure new_departure {};
-        snprintf(
-            new_departure.destination,
-            sizeof(new_departure.destination),
-            "%s",
-            destination_json->valuestring
-        );
-        snprintf(
-            new_departure.display,
-            sizeof(new_departure.display),
-            "%s",
-            display_json->valuestring
-        );
-        new_departure.direction_code = direction;
-        new_departure.id = id_json->valueint;
-        direction_departures.departures[direction_departures.count] = new_departure;
-
-        ESP_LOGD(TAG, "Parsed departure (dir %d):        %d. %s %s", new_departure.direction_code, new_departure.id, new_departure.destination, new_departure.display);
-        direction_departures.count++;
-    }
-    *departures_out = new_departures;
-    cJSON_Delete(root);
     return true;
 }

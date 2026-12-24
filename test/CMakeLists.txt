@@ -132,7 +132,26 @@ add_host_test(nasta_mini_portal_unit_tests
         ../components/network_manager/stop_list.cpp
         ../components/network_manager/test/stop_list_unit_test.cpp
         ../components/common/utils.cpp
+        ../components/common/json_reader.cpp
     INCLUDE_DIRS
         ../components/network_manager
         ../components/common
+)
+
+# What SL sends: the JSON reader and the departures parser, against the real
+# replies in test/fixtures/sl.
+add_host_test(nasta_mini_sl_data_unit_tests
+    SOURCES
+        main/sl_data_unit_tests_main.cpp
+        ../components/common/json_reader.cpp
+        ../components/common/test/json_reader_unit_test.cpp
+        ../components/common/utils.cpp
+        ../components/network_manager/departure_parser.cpp
+        ../components/network_manager/test/departure_parser_unit_test.cpp
+    INCLUDE_DIRS
+        ../components/network_manager
+        ../components/common
+)
+target_compile_definitions(nasta_mini_sl_data_unit_tests PRIVATE
+    FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/fixtures"
 )

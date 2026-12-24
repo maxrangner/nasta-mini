@@ -4,203 +4,51 @@
 
 namespace stops {
 
-static constexpr int kTopArrayDepth = 1;
-static constexpr int kStopDepth = 2;
-static constexpr int kMaxDepth = 16;
+// The list is an array of stop objects: a stop's fields are two levels in.
+static constexpr int kStopDepth = 1;
+static constexpr int kFieldDepth = 2;
 
 void StopListParser::reset() {
     *this = StopListParser {};
 }
 
-void StopListParser::appendToString(char c) {
-    if (text_length_ < kMaxText) {
-        text_[text_length_++] = c;
-    }
-}
+bool StopListParser::onValue(const json::Value& value, void* context) {
+    auto* self = static_cast<StopListParser*>(context);
 
-void StopListParser::appendCodePoint(uint32_t code_point) {
-    // UTF-8, BMP only (SL sends plain UTF-8; escapes are a fallback).
-    if (code_point < 0x80) {
-        appendToString(static_cast<char>(code_point));
-    } else if (code_point < 0x800) {
-        appendToString(static_cast<char>(0xC0 | (code_point >> 6)));
-        appendToString(static_cast<char>(0x80 | (code_point & 0x3F)));
-    } else if (code_point >= 0xD800 && code_point <= 0xDFFF) {
-        appendToString('?');
-    } else {
-        appendToString(static_cast<char>(0xE0 | (code_point >> 12)));
-        appendToString(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
-        appendToString(static_cast<char>(0x80 | (code_point & 0x3F)));
-    }
-}
-
-// Cuts a trailing incomplete UTF-8 sequence left by the length limit.
-static void trimUtf8(char* text, size_t* length) {
-    size_t end = *length;
-    size_t start = end;
-    while (start > 0 && (static_cast<uint8_t>(text[start - 1]) & 0xC0) == 0x80) {
-        start--;
-    }
-    if (start > 0) {
-        uint8_t lead = static_cast<uint8_t>(text[start - 1]);
-        size_t needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-        if (needed > 1 && end - (start - 1) < needed) {
-            end = start - 1;
+    if (value.depth == kStopDepth) {
+        if (value.token == json::Token::OBJECT_START) {
+            self->stop_ = Stop {};
+            self->has_id_ = false;
+            self->has_name_ = false;
+        } else if (value.token == json::Token::OBJECT_END) {
+            if (self->has_id_ && self->has_name_ && self->stop_.id != 0) {
+                return self->emit_(self->stop_, self->context_);
+            }
         }
+        return true;
     }
-    *length = end;
-    text[end] = '\0';
-}
 
-bool StopListParser::finishString() {
-    text_[text_length_] = '\0';
-    if (depth_ != kStopDepth) {
+    if (value.depth != kFieldDepth) {
         return true;
     }
-    if (string_is_key_) {
-        strncpy(key_, text_, sizeof(key_) - 1);
-        key_[sizeof(key_) - 1] = '\0';
-        return true;
+    if (value.token == json::Token::STRING) {
+        if (strcmp(value.key, "name") == 0) {
+            json::copyText(self->stop_.name, sizeof(self->stop_.name), value.text);
+            self->has_name_ = true;
+        } else if (strcmp(value.key, "note") == 0) {
+            json::copyText(self->stop_.note, sizeof(self->stop_.note), value.text);
+        }
+    } else if (value.token == json::Token::NUMBER && strcmp(value.key, "id") == 0) {
+        // Ids are plain positive integers.
+        self->has_id_ = json::toUint32(value.text, &self->stop_.id);
     }
-    trimUtf8(text_, &text_length_);
-    if (strcmp(key_, "name") == 0) {
-        memcpy(stop_.name, text_, text_length_ + 1);
-        has_name_ = true;
-    } else if (strcmp(key_, "note") == 0) {
-        memcpy(stop_.note, text_, text_length_ + 1);
-    }
-    after_colon_ = false;
     return true;
-}
-
-void StopListParser::finishNumber() {
-    if (!in_number_) {
-        return;
-    }
-    in_number_ = false;
-    if (depth_ == kStopDepth && strcmp(key_, "id") == 0 && number_ok_) {
-        stop_.id = number_;
-        has_id_ = true;
-    }
-    after_colon_ = false;
-}
-
-bool StopListParser::endObject(Emit emit, void* context) {
-    bool keep_going = true;
-    if (has_id_ && has_name_ && stop_.id != 0) {
-        keep_going = emit(stop_, context);
-    }
-    stop_ = Stop {};
-    has_id_ = false;
-    has_name_ = false;
-    return keep_going;
-}
-
-static int hexDigit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
 }
 
 bool StopListParser::feed(const char* data, size_t length, Emit emit, void* context) {
-    for (size_t i = 0; i < length; i++) {
-        const char c = data[i];
-
-        if (in_string_) {
-            if (unicode_left_ > 0) {
-                int digit = hexDigit(c);
-                if (digit < 0) {
-                    return false;
-                }
-                unicode_value_ = (unicode_value_ << 4) | static_cast<uint32_t>(digit);
-                if (--unicode_left_ == 0) {
-                    appendCodePoint(unicode_value_);
-                }
-            } else if (escape_) {
-                escape_ = false;
-                switch (c) {
-                    case 'u': unicode_left_ = 4; unicode_value_ = 0; break;
-                    case 'n': case 't': case 'r': case 'b': case 'f': appendToString(' '); break;
-                    default: appendToString(c); break;
-                }
-            } else if (c == '\\') {
-                escape_ = true;
-            } else if (c == '"') {
-                in_string_ = false;
-                if (!finishString()) {
-                    return false;
-                }
-            } else {
-                appendToString(c);
-            }
-            continue;
-        }
-
-        if (in_number_ && !((c >= '0' && c <= '9') || c == '-' || c == '.' || c == 'e' || c == 'E' || c == '+')) {
-            finishNumber();
-        }
-
-        switch (c) {
-            case '"':
-                in_string_ = true;
-                text_length_ = 0;
-                string_is_key_ = depth_ == kStopDepth && !after_colon_;
-                break;
-            case ':':
-                if (depth_ == kStopDepth) {
-                    after_colon_ = true;
-                }
-                break;
-            case ',':
-                if (depth_ == kStopDepth) {
-                    after_colon_ = false;
-                }
-                break;
-            case '{':
-            case '[':
-                if (++depth_ > kMaxDepth) {
-                    return false;
-                }
-                if (c == '{' && depth_ == kStopDepth) {
-                    stop_ = Stop {};
-                    has_id_ = false;
-                    has_name_ = false;
-                    after_colon_ = false;
-                }
-                break;
-            case '}':
-            case ']':
-                if (c == '}' && depth_ == kStopDepth && !endObject(emit, context)) {
-                    return false;
-                }
-                if (--depth_ < 0) {
-                    return false;
-                }
-                if (depth_ == kStopDepth) {
-                    after_colon_ = false;   // a nested value ended
-                }
-                break;
-            default:
-                if (((c >= '0' && c <= '9') || c == '-') && depth_ == kStopDepth && after_colon_ && !in_number_) {
-                    in_number_ = true;
-                    number_ok_ = c != '-';  // ids are plain positive integers
-                    number_ = 0;
-                }
-                if (c >= '0' && c <= '9' && in_number_) {
-                    uint64_t next = static_cast<uint64_t>(number_) * 10 + static_cast<uint32_t>(c - '0');
-                    if (next > 0xFFFFFFFFull) {
-                        number_ok_ = false;
-                    } else {
-                        number_ = static_cast<uint32_t>(next);
-                    }
-                } else if (in_number_ && (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')) {
-                    number_ok_ = false;
-                }
-                break;
-        }
-    }
-    return true;
+    emit_ = emit;
+    context_ = context;
+    return reader_.feed(data, length, onValue, this);
 }
 
 size_t encodeRecord(const Stop& stop, uint8_t* out, size_t out_length) {

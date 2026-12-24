@@ -2,13 +2,14 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "json_reader.h"
 
 // SL's stop list (/v1/sites?expand=false, ~1.35 MB, ~6,500 stops) kept as a
 // compact copy in the `stoplist` partition (~124 KB), so the setup page can
 // search stops while the phone has no internet. Pure code, host-tested.
 namespace stops {
 
-static constexpr size_t kMaxText = 63;      // name and note are cut to this many bytes
+static constexpr size_t kMaxText = json::kMaxText;   // name and note are cut to this many bytes
 
 struct Stop {
     uint32_t id = 0;
@@ -27,25 +28,11 @@ public:
     bool feed(const char* data, size_t length, Emit emit, void* context);
 
 private:
-    void appendToString(char c);
-    void appendCodePoint(uint32_t code_point);
-    bool finishString();
-    void finishNumber();
-    bool endObject(Emit emit, void* context);
+    static bool onValue(const json::Value& value, void* context);
 
-    int depth_ = 0;
-    bool in_string_ = false;
-    bool escape_ = false;
-    uint8_t unicode_left_ = 0;
-    uint32_t unicode_value_ = 0;
-    bool after_colon_ = false;
-    bool string_is_key_ = false;
-    char text_[kMaxText + 1] = {};
-    size_t text_length_ = 0;
-    char key_[8] = {};
-    bool in_number_ = false;
-    bool number_ok_ = false;
-    uint32_t number_ = 0;
+    json::Reader reader_ {};
+    Emit emit_ = nullptr;
+    void* context_ = nullptr;
     Stop stop_ {};
     bool has_id_ = false;
     bool has_name_ = false;

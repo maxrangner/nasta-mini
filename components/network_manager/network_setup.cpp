@@ -46,10 +46,6 @@ void NetworkManager::startSetupMode() {
     cancelSetupJobs();
     setupjobs::reset();
 
-    // The download buffer isn't needed in setup; give the memory back.
-    heap_caps_free(api_buffer);
-    api_buffer = nullptr;
-
     network_state_.departures = {};
     setProblem(0);
     setNetworkStatus(NetworkStatus::SETUP);
@@ -522,10 +518,6 @@ void NetworkManager::runDeparturePreview(uint32_t site_id) {
     setupjobs::DirectionPreview directions[2] = {};
     bool ok = sta_connected_ && site_id != 0;
 
-    if (ok && api_buffer == nullptr) {
-        api_buffer = static_cast<char*>(heap_caps_malloc(kMaxApiBufferSize_, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        ok = api_buffer != nullptr;
-    }
     if (ok) {
         snprintf(api_url_, sizeof(api_url_),
                  "https://transport.integration.sl.se/v1/sites/%lu/departures?forecast=500",
@@ -537,8 +529,9 @@ void NetworkManager::runDeparturePreview(uint32_t site_id) {
         http_cfg_.crt_bundle_attach = esp_crt_bundle_attach;
         http_cfg_.event_handler = httpEventHandler;
 
-        Departures departures {};
-        ok = apiFetch() && jsonParser(api_buffer, &departures, TransportMode::UNKNOWN);
+        departure_parser_.reset(TransportMode::UNKNOWN);
+        ok = apiFetch(&departure_parser_);
+        const Departures& departures = departure_parser_.result();
         for (uint8_t i = 0; ok && i < 2; i++) {
             const DirectionDepartures& direction = departures.directions[i];
             if (direction.count > 0) {

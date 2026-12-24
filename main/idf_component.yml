@@ -14,5 +14,4 @@ dependencies:
   #   # `public` flag doesn't have an effect dependencies of the `main` component.
   #   # All dependencies of `main` are public by default.
   #   public: true
-  espressif/cjson: ^1.7.19~1
   espressif/led_strip: ^3.0.0

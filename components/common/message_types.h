@@ -74,9 +74,12 @@ static constexpr uint8_t kMaxDeparturesPerDirection = 3;
 
 struct Departure {
     char destination[50];
-    char display[10];
+    char display[10];           // SL's own text: "5 min", "Nu", "00:12"
     uint8_t direction_code;
-    uint16_t id;
+    uint16_t id;                // the line
+    char expected[20];          // SL's expected time, Swedish local: "2026-12-24T23:39:39"
+    uint64_t journey_id;        // the same vehicle run keeps it between replies
+    bool at_stop;               // SL's state is ATSTOP
 };
 
 struct DirectionDepartures {
