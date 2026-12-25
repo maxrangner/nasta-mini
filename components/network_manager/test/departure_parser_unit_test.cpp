@@ -285,6 +285,28 @@ void test_departure_parser_keeps_only_usable_departures(void) {
     }
 }
 
+// A real reply at night: the first metro is cancelled and the next ones are
+// more than four hours away.
+void test_departure_parser_night_reply_skips_the_cancelled_metro(void) {
+    std::string json = readFixture("odenplan_night.json");
+    sl::DepartureParser parser;
+    parser.reset(TransportMode::METRO);
+    parser.setReplyTime(1798158928u);
+    TEST_ASSERT_TRUE(parser.feed(json.data(), json.size()));
+    TEST_ASSERT_TRUE(parser.complete());
+    TEST_ASSERT_EQUAL_UINT16(105, parser.listed());
+
+    const Departures& result = parser.result();
+    TEST_ASSERT_EQUAL_UINT8(3, result.directions[0].count);
+    TEST_ASSERT_EQUAL_UINT8(3, result.directions[1].count);
+    TEST_ASSERT_EQUAL_STRING("06:12", result.directions[0].departures[0].display);
+    TEST_ASSERT_EQUAL_UINT16(17, result.directions[0].departures[0].id);
+    TEST_ASSERT_EQUAL_UINT32(1798175556u, result.directions[0].departures[0].expected_s);
+    TEST_ASSERT_EQUAL_STRING("05:57", result.directions[1].departures[0].display);
+    TEST_ASSERT_EQUAL_UINT16(18, result.directions[1].departures[0].id);
+    TEST_ASSERT_EQUAL_UINT32(1798174620u, result.directions[1].departures[0].expected_s);
+}
+
 void test_departure_parser_long_destination_is_cut_cleanly(void) {
     // 48 letters and then an "ä": the cut must not leave half of it.
     std::string name(48, 'a');

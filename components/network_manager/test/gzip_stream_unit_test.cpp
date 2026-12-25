@@ -143,7 +143,7 @@ void test_crc32_matches_the_standard_value(void) {
 }
 
 void test_gzip_unpacks_the_real_sl_replies(void) {
-    for (const char* name : { "slussen", "tcentralen", "tcentralen_metro", "odenplan", "empty" }) {
+    for (const char* name : { "slussen", "tcentralen", "tcentralen_metro", "odenplan", "odenplan_night", "empty" }) {
         std::string packed = readFixture((std::string(name) + ".gz").c_str());
         std::string plain = readFixture((std::string(name) + ".json").c_str());
         // In the device's read size, and in smaller pieces.

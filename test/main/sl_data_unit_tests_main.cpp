@@ -15,6 +15,7 @@ void test_departure_parser_reply_without_a_list_is_not_complete(void);
 void test_departure_parser_cut_off_reply_is_not_complete(void);
 void test_departure_parser_broken_json_is_refused(void);
 void test_departure_parser_keeps_only_usable_departures(void);
+void test_departure_parser_night_reply_skips_the_cancelled_metro(void);
 void test_departure_parser_long_destination_is_cut_cleanly(void);
 void test_sl_time_reads_sl_local_time(void);
 void test_sl_time_swedish_summer_time_follows_the_eu_rule(void);
@@ -70,6 +71,7 @@ int main(void)
     RUN_TEST(test_departure_parser_cut_off_reply_is_not_complete);
     RUN_TEST(test_departure_parser_broken_json_is_refused);
     RUN_TEST(test_departure_parser_keeps_only_usable_departures);
+    RUN_TEST(test_departure_parser_night_reply_skips_the_cancelled_metro);
     RUN_TEST(test_departure_parser_long_destination_is_cut_cleanly);
     RUN_TEST(test_sl_time_reads_sl_local_time);
     RUN_TEST(test_sl_time_swedish_summer_time_follows_the_eu_rule);

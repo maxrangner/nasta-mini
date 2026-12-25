@@ -236,6 +236,9 @@ void test_countdown_matches_sls_text_in_the_real_replies(void) {
         { "tcentralen_metro.json", TransportMode::METRO, 1798153860u },
         { "odenplan.json", TransportMode::UNKNOWN, 1798153816u },
         { "odenplan.json", TransportMode::BUS, 1798153816u },
+        { "odenplan_night.json", TransportMode::UNKNOWN, 1798158928u },
+        { "odenplan_night.json", TransportMode::METRO, 1798158928u },
+        { "odenplan_night.json", TransportMode::TRAIN, 1798158928u },
     };
     int compared = 0;
     for (const auto& item : cases) {
