@@ -123,6 +123,7 @@ static std::vector<uint32_t> readV11Frames() {
 struct CompareRunner : ScenarioRunner {
     std::vector<uint32_t> expected;
     size_t next = 0;
+    size_t compared = 0;
     uint32_t updates_per_frame = 1;
     const char* scenario = "";
     uint32_t scenario_frame = 0;
@@ -131,15 +132,29 @@ struct CompareRunner : ScenarioRunner {
         newDisplay();
         scenario = name;
         scenario_frame = 0;
+        direction_change_until_ms = 0;
     }
+    // Changed on purpose since v1.1, so not compared: a direction change
+    // (then the arrow for 0.5 s, now a slide in and out).
+    uint32_t direction_change_until_ms = 0;
+
     void setState(const DisplayState& state) override { display->setState(state); }
-    void play(DisplayAnimation animation) override { display->playAnimation(animation); }
+    void play(DisplayAnimation animation) override {
+        display->playAnimation(animation);
+        bool direction_change = animation == DisplayAnimation::DIRECTION_LEFT ||
+                                animation == DisplayAnimation::DIRECTION_RIGHT;
+        direction_change_until_ms = direction_change ? now_ms + kDirectionChangeMs : 0;
+    }
     void step(int frames) override {
         for (int i = 0; i < frames; i++) {
             TEST_ASSERT_TRUE_MESSAGE(next < expected.size(), "more frames than were recorded");
             for (uint32_t update = 0; update < updates_per_frame; update++) {
                 display->update(now_ms + update * (100 / updates_per_frame));
                 uint32_t crc = crc32(0, reinterpret_cast<const uint8_t*>(&shown), sizeof(shown));
+                if (now_ms < direction_change_until_ms) {
+                    continue;
+                }
+                compared++;
                 if (crc != expected[next]) {
                     char message[160];
                     snprintf(message, sizeof(message),
@@ -166,6 +181,8 @@ void test_display_shows_the_same_frames_as_v1_1(void)
     runDisplayScenarios(runner);
 
     TEST_ASSERT_EQUAL_UINT32(runner.expected.size(), runner.next);
+    // Nearly all of them are compared.
+    TEST_ASSERT_TRUE(runner.compared > runner.expected.size() - 40);
 }
 
 void test_display_shows_the_same_frames_when_updated_every_20_ms(void)
@@ -232,26 +249,128 @@ void test_display_boot_animation_runs_full_length_before_rendering_state(void)
     ASSERT_GRAPHIC(kOk, 0, 5, 0);
 }
 
-void test_display_direction_animation_finishes_after_state_changes(void)
+// ---- Direction change ----
+
+static Frame graphicFrame(const uint8_t* graphic, Rgb color) {
+    Frame frame {};
+    for (uint8_t i = 0; i < 64; i++) {
+        if (graphic[i] == 1) frame.px[i] = color;
+    }
+    return frame;
+}
+
+// The column of a frame, or dark outside it.
+static Rgb at(const Frame& frame, uint8_t row, int col) {
+    return col >= 0 && col < 8 ? frame.px[row * 8 + col] : Rgb {};
+}
+
+void test_slide_moves_one_frame_out_and_the_other_in(void)
+{
+    Frame from = graphicFrame(kNumbers[5], { 5, 0, 0 });
+    Frame to = graphicFrame(kArrowLeft, { 5, 5, 5 });
+
+    TEST_ASSERT_EQUAL_UINT8(10, kSlideSteps);
+    for (uint8_t step = 0; step <= kSlideSteps; step++) {
+        // To the left: `from` has moved `step` columns left, `to` follows
+        // two dark columns behind it.
+        Frame left = slid(from, to, true, step);
+        // To the right: the mirror of that.
+        Frame right = slid(from, to, false, step);
+        for (uint8_t row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                Rgb from_left = at(from, row, col + step);
+                Rgb to_left = at(to, row, col + step - 10);
+                TEST_ASSERT_TRUE(left.px[row * 8 + col] == (from_left != Rgb {} ? from_left : to_left));
+
+                Rgb from_right = at(from, row, col - step);
+                Rgb to_right = at(to, row, col - step + 10);
+                TEST_ASSERT_TRUE(right.px[row * 8 + col] == (from_right != Rgb {} ? from_right : to_right));
+            }
+        }
+    }
+
+    TEST_ASSERT_TRUE(memcmp(&from, &to, sizeof(Frame)) != 0);
+    Frame start = slid(from, to, true, 0);
+    Frame end = slid(from, to, true, kSlideSteps);
+    TEST_ASSERT_EQUAL_MEMORY(&from, &start, sizeof(Frame));
+    TEST_ASSERT_EQUAL_MEMORY(&to, &end, sizeof(Frame));
+    end = slid(from, to, false, kSlideSteps);
+    TEST_ASSERT_EQUAL_MEMORY(&to, &end, sizeof(Frame));
+}
+
+// The old number slides out and the arrow in (0.2 s), the arrow stays (0.3 s),
+// then the arrow slides out and the new number in (0.2 s).
+void test_display_direction_change_slides_the_arrows_way(void)
+{
+    for (bool to_left : { true, false }) {
+        newDisplay();
+        const Frame old_number = graphicFrame(kNumbers[5], { 5, 5, 5 });
+        const Frame new_number = graphicFrame(kNumbers[9], { 5, 5, 5 });
+        const Frame arrow = graphicFrame(to_left ? kArrowLeft : kArrowRight, { 5, 5, 5 });
+
+        showState(departureState("5 min"));
+        assertFrame(old_number, __LINE__);
+
+        display->playAnimation(to_left ? DisplayAnimation::DIRECTION_LEFT : DisplayAnimation::DIRECTION_RIGHT);
+        // The other direction's number is there at once; it shows after the arrow.
+        display->setState(departureState("9 min"));
+
+        for (uint8_t step = 0; step < kSlideSteps; step++) {
+            runMs(20, 20);
+            assertFrame(slid(old_number, arrow, to_left, step), __LINE__);
+        }
+        for (uint32_t ms = 0; ms < kArrowStaysMs; ms += 20) {
+            runMs(20, 20);
+            assertFrame(arrow, __LINE__);
+        }
+        for (uint8_t step = 0; step < kSlideSteps; step++) {
+            runMs(20, 20);
+            assertFrame(slid(arrow, new_number, to_left, step), __LINE__);
+        }
+        runMs(20, 20);
+        assertFrame(new_number, __LINE__);
+    }
+
+    TEST_ASSERT_EQUAL_UINT32(200, kSlideMs);
+    TEST_ASSERT_EQUAL_UINT32(700, kDirectionChangeMs);
+}
+
+// Pressed again before the change is over: what shows right then slides out.
+void test_display_direction_change_again_slides_out_what_shows(void)
+{
+    const Frame number = graphicFrame(kNumbers[5], { 5, 5, 5 });
+    const Frame left_arrow = graphicFrame(kArrowLeft, { 5, 5, 5 });
+    const Frame right_arrow = graphicFrame(kArrowRight, { 5, 5, 5 });
+
+    showState(departureState("5 min"));
+    display->playAnimation(DisplayAnimation::DIRECTION_LEFT);
+    runMs(80, 20);      // 4 updates: the slide is at step 3
+    const Frame halfway = slid(number, left_arrow, true, 3);
+    assertFrame(halfway, __LINE__);
+
+    display->playAnimation(DisplayAnimation::DIRECTION_RIGHT);
+    runMs(20, 20);
+    assertFrame(halfway, __LINE__);
+    runMs(60, 20);
+    assertFrame(slid(halfway, right_arrow, false, 3), __LINE__);
+    runMs(140, 20);
+    assertFrame(right_arrow, __LINE__);
+}
+
+// Z z, or the clock time moving past, slides in like a number.
+void test_display_direction_change_slides_in_whatever_the_new_direction_shows(void)
 {
     showState(departureState("5 min"));
-    display->playAnimation(DisplayAnimation::DIRECTION_RIGHT);
-    runMs(200);
-    ASSERT_GRAPHIC(kArrowRight, 5, 5, 5);
-
-    // The other direction's number arrives while the arrow shows.
-    display->setState(departureState("9 min"));
-    runMs(300);
-    ASSERT_GRAPHIC(kArrowRight, 5, 5, 5);
-
-    runMs(100);
-    ASSERT_GRAPHIC(kNumbers[9], 5, 5, 5);
-
     display->playAnimation(DisplayAnimation::DIRECTION_LEFT);
-    runMs(500);
-    ASSERT_GRAPHIC(kArrowLeft, 5, 5, 5);
-    runMs(100);
-    ASSERT_GRAPHIC(kNumbers[9], 5, 5, 5);
+    display->setState(scenarioState(SystemState::NO_DEPARTURES));
+    runMs(kSlideMs + kArrowStaysMs + 100, 20);      // 5 steps into the second slide
+
+    const Frame arrow = graphicFrame(kArrowLeft, { 5, 5, 5 });
+    const Frame sleeping = graphicFrame(kSleep1, { 0, 0, 5 });
+    assertFrame(slid(arrow, sleeping, true, 4), __LINE__);
+
+    runMs(120, 20);
+    assertFrame(sleeping, __LINE__);
 }
 
 void test_display_show_code_animation_lasts_3_s(void)
@@ -366,11 +485,11 @@ void test_display_ripple_inverts_what_is_shown(void)
 void test_display_ripple_shows_on_every_layer_and_at_low_brightness(void)
 {
     // Over an animation.
-    showState(departureState("8 min"));
-    display->playAnimation(DisplayAnimation::DIRECTION_LEFT);
+    showState(scenarioState(SystemState::CONNECTED));
+    display->playAnimation(DisplayAnimation::LOCKOUT);
     display->playRipple();
     runMs(100);
-    TEST_ASSERT_TRUE(shown.px[27] == (kArrowLeft[27] == 1 ? Rgb {} : Rgb { 5, 5, 5 }));
+    TEST_ASSERT_TRUE(shown.px[27] == (kCross[27] == 1 ? Rgb {} : Rgb { 5, 5, 5 }));
 
     // Over the long-press fill: the full rows turn dark where the ring is.
     newDisplay();

@@ -39,8 +39,15 @@ static constexpr uint32_t kProblemWordMs = 1000;
 const char* problemSequenceText(ProblemSymbol symbol, ProblemWord word, uint8_t code,
                                 uint32_t elapsed_ms, char code_text[3]);
 
-// How long the short animations run.
-static constexpr uint32_t kDirectionArrowMs = 500;
+// A direction change: the screen slides out and the arrow in, the arrow's
+// way; the arrow stays; then the arrow slides out and the screen for the new
+// direction in. A slide moves one column every 20 ms.
+static constexpr uint32_t kSlideStepMs = 20;
+static constexpr uint32_t kSlideMs = kSlideSteps * kSlideStepMs;       // 0.2 s
+static constexpr uint32_t kArrowStaysMs = 300;
+static constexpr uint32_t kDirectionChangeMs = kSlideMs + kArrowStaysMs + kSlideMs;
+
+// How long the other short animations run.
 static constexpr uint32_t kShowCodeMs = 3000;
 static constexpr uint32_t kLockoutMs = 3000;
 
@@ -70,12 +77,15 @@ private:
     uint32_t animation_start_ms_ = 0;
     bool message_starting_ = true;
     uint32_t message_start_ms_ = 0;
+    Frame last_frame_ {};       // what the last update showed, without the ripple
+    Frame slide_from_ {};       // the screen a direction change slides out
     bool ripple_ = false;
     bool ripple_starting_ = false;
     uint32_t ripple_start_ms_ = 0;
 
     void drawFrame(Frame& frame, uint32_t now_ms);
-    void drawAnimation(Frame& frame, uint32_t elapsed_ms) const;
+    void drawAnimation(Frame& frame, uint32_t elapsed_ms, uint32_t now_ms) const;
+    void drawDirectionChange(Frame& frame, bool to_left, uint32_t elapsed_ms, uint32_t now_ms) const;
     void drawState(Frame& frame, uint32_t now_ms) const;
     void drawDeparture(Frame& frame, uint32_t now_ms) const;
     void drawProblem(Frame& frame, uint32_t elapsed_ms) const;

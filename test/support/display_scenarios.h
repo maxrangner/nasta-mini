@@ -11,8 +11,9 @@
 // code, one update every 100 ms, and every frame must be the same.
 //
 // The recording can't be made again from this repo, so a script here is not
-// edited: when a screen is changed on purpose, its script moves out of the
-// comparison and gets its own test.
+// edited. Where a screen was changed on purpose after v1.1, the comparison in
+// display_unit_test.cpp leaves those frames out, and they have their own tests:
+// - the direction change (v1.1: the arrow for 0.5 s; now a slide in and out).
 struct ScenarioRunner {
     virtual ~ScenarioRunner() = default;
     // A new display, time starting at zero.

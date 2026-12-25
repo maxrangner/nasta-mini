@@ -11,7 +11,7 @@ static uint32_t animationMs(DisplayAnimation animation) {
     switch (animation) {
         case DisplayAnimation::BOOT:            return scene::kBootMs;
         case DisplayAnimation::DIRECTION_LEFT:
-        case DisplayAnimation::DIRECTION_RIGHT: return kDirectionArrowMs;
+        case DisplayAnimation::DIRECTION_RIGHT: return kDirectionChangeMs;
         case DisplayAnimation::SHOW_CODE:       return kShowCodeMs;
         case DisplayAnimation::LOCKOUT:         return kLockoutMs;
         case DisplayAnimation::NONE:            return 0;
@@ -107,6 +107,8 @@ void Display::setState(const DisplayState& state) {
 void Display::playAnimation(DisplayAnimation animation) {
     animation_ = animation;
     animation_starting_ = true;
+    // A direction change slides out whatever shows now.
+    slide_from_ = last_frame_;
 }
 
 void Display::playRipple() {
@@ -137,10 +139,11 @@ void Display::drawFrame(Frame& frame, uint32_t now_ms) {
     if (state_.hold_rows > 0) {
         scene::holdFill(frame, state_.hold_rows, level());
     } else if (animation_ != DisplayAnimation::NONE) {
-        drawAnimation(frame, now_ms - animation_start_ms_);
+        drawAnimation(frame, now_ms - animation_start_ms_, now_ms);
     } else {
         drawState(frame, now_ms);
     }
+    last_frame_ = frame;
 
     if (ripple_starting_) {
         ripple_start_ms_ = now_ms;
@@ -154,11 +157,11 @@ void Display::drawFrame(Frame& frame, uint32_t now_ms) {
     }
 }
 
-void Display::drawAnimation(Frame& frame, uint32_t elapsed_ms) const {
+void Display::drawAnimation(Frame& frame, uint32_t elapsed_ms, uint32_t now_ms) const {
     switch (animation_) {
         case DisplayAnimation::BOOT:            scene::boot(frame, elapsed_ms, level());    break;
-        case DisplayAnimation::DIRECTION_LEFT:  scene::arrowLeft(frame, level());           break;
-        case DisplayAnimation::DIRECTION_RIGHT: scene::arrowRight(frame, level());          break;
+        case DisplayAnimation::DIRECTION_LEFT:  drawDirectionChange(frame, true, elapsed_ms, now_ms);  break;
+        case DisplayAnimation::DIRECTION_RIGHT: drawDirectionChange(frame, false, elapsed_ms, now_ms); break;
         case DisplayAnimation::SHOW_CODE: {
             char code_text[3];
             formatCode(state_.problem_code, code_text);
@@ -167,6 +170,26 @@ void Display::drawAnimation(Frame& frame, uint32_t elapsed_ms) const {
         }
         case DisplayAnimation::LOCKOUT:         scene::cross(frame, level());               break;
         case DisplayAnimation::NONE:            break;
+    }
+}
+
+void Display::drawDirectionChange(Frame& frame, bool to_left, uint32_t elapsed_ms, uint32_t now_ms) const {
+    Frame arrow {};
+    if (to_left) {
+        scene::arrowLeft(arrow, level());
+    } else {
+        scene::arrowRight(arrow, level());
+    }
+
+    if (elapsed_ms < kSlideMs) {
+        frame = slid(slide_from_, arrow, to_left, static_cast<uint8_t>(elapsed_ms / kSlideStepMs));
+    } else if (elapsed_ms < kSlideMs + kArrowStaysMs) {
+        frame = arrow;
+    } else {
+        Frame screen {};
+        drawState(screen, now_ms);
+        uint32_t slide_ms = elapsed_ms - kSlideMs - kArrowStaysMs;
+        frame = slid(arrow, screen, to_left, static_cast<uint8_t>(slide_ms / kSlideStepMs));
     }
 }
 
