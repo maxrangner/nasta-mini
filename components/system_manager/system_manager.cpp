@@ -16,6 +16,12 @@ static uint32_t ticksToMs(TickType_t ticks) {
     return static_cast<uint32_t>(ticks) * portTICK_PERIOD_MS;
 }
 
+// A length of time that may be very long: stops at the largest value instead
+// of starting again from 0 (32 bits of ms are 49 days).
+static uint32_t longTicksToMs(TickType_t ticks) {
+    return ticks > UINT32_MAX / portTICK_PERIOD_MS ? UINT32_MAX : ticksToMs(ticks);
+}
+
 static void logSetupEnd(eventlog::SetupEndReason reason) {
     eventlog::SetupEndPayload payload { static_cast<uint8_t>(reason) };
     eventLogRecordPayload(eventlog::RecordType::SETUP_END, payload);
@@ -197,7 +203,7 @@ void SystemManager::handleNetworkState(const NetworkState& network_state) {
 
 // SL's clock now: its clock when the last reply arrived, plus the time since.
 uint32_t SystemManager::slNow(TickType_t now) const {
-    return network_state_.sl_time_s + ticksToMs(now - network_state_.last_fetch_ok_tick) / 1000;
+    return network_state_.sl_time_s + (now - network_state_.last_fetch_ok_tick) / configTICK_RATE_HZ;
 }
 
 // Each reply carries SL's own text for every departure. The device's number
@@ -262,10 +268,11 @@ void SystemManager::recordTally(TickType_t now) {
 // Setup closed after too many wrong codes: a red `x` for 3 s, then what the
 // box did before setup. Without settings, `!` until the button is pressed.
 // Night mode: the night look while the sun is down in Stockholm. The time is
-// SL's clock, so there is no night before the first reply (and none in setup,
-// where the code has to be read).
+// SL's clock, so there is no night before the first reply. None in setup
+// either, where the code has to be read.
 void SystemManager::updateNight(TickType_t now) {
     bool night = settings_.night_mode &&
+                 network_state_.mode == NetworkMode::NORMAL &&
                  network_state_.sl_time_s != 0 &&
                  sun::isDown(slNow(now));
     if (night == night_) {
@@ -497,7 +504,7 @@ void SystemManager::updateScreen(TickType_t now) {
     in.link_up = network_state_.link_up;
     in.problem_code = network_state_.problem_code;
     in.has_fetched = network_state_.has_fetched;
-    in.data_age_ms = ticksToMs(now - (network_state_.has_fetched ? network_state_.last_fetch_ok_tick
+    in.data_age_ms = longTicksToMs(now - (network_state_.has_fetched ? network_state_.last_fetch_ok_tick
                                                                  : mode_start_tick_));
     in.consecutive_ok = network_state_.consecutive_ok;
     in.has_departure = hasSelectedDeparture();

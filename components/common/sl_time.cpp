@@ -7,6 +7,8 @@ namespace sl {
 
 static constexpr int32_t kWinterOffsetS = 3600;
 static constexpr int32_t kSummerOffsetS = 7200;
+// SL still lists a train for a while after its time.
+static constexpr int32_t kJustLeftS = 5 * 60;
 static constexpr int64_t kDayS = 86400;
 
 int64_t daysFromCivil(int year, unsigned month, unsigned day) {
@@ -93,12 +95,9 @@ bool localToUtc(int64_t local_s, uint32_t near_utc_s, uint32_t* utc_s) {
     bool summer_ok = swedishOffsetS(as_summer) == kSummerOffsetS;
 
     if (winter_ok && summer_ok) {
-        // The hour that comes twice in October.
-        int64_t winter_away = static_cast<int64_t>(as_winter) - near_utc_s;
-        int64_t summer_away = static_cast<int64_t>(as_summer) - near_utc_s;
-        if (winter_away < 0) winter_away = -winter_away;
-        if (summer_away < 0) summer_away = -summer_away;
-        *utc_s = summer_away <= winter_away ? as_summer : as_winter;
+        // The hour that comes twice in October. SL lists what is still to
+        // come: the first one, unless that is already well past.
+        *utc_s = static_cast<int64_t>(as_summer) + kJustLeftS >= near_utc_s ? as_summer : as_winter;
     } else if (winter_ok) {
         *utc_s = as_winter;
     } else if (summer_ok) {

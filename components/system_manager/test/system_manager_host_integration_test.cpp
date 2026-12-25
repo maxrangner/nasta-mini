@@ -585,8 +585,13 @@ void test_system_manager_night_look_while_the_sun_is_down(void)
     advanceMs(6 * 60 * 60 * 1000);              // 13:54
     TEST_ASSERT_TRUE(currentDisplayState().night);
 
-    // Setup has the normal look: the code has to be read.
+    // Setup has the normal look: the code has to be read. Also when the
+    // network's answer still carries a clock.
     sendSystemEvent(SystemEventType::FORCE_SETUP);
+    TEST_ASSERT_FALSE(currentDisplayState().night);
+    NetworkState setup_state = makeReply({});
+    setup_state.mode = NetworkMode::SETUP;
+    sendNetworkState(setup_state);
     TEST_ASSERT_FALSE(currentDisplayState().night);
 }
 

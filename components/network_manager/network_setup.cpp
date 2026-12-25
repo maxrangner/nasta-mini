@@ -48,7 +48,12 @@ void NetworkManager::startSetup() {
     stopSetup();
     mode_ = Mode::SETUP;
 
+    // Nothing from normal mode travels on in the state: no departures, no clock.
     network_state_.departures = {};
+    network_state_.has_fetched = false;
+    network_state_.last_fetch_ok_tick = 0;
+    network_state_.sl_time_s = 0;
+    network_state_.consecutive_ok = 0;
     setProblem(0);
     setMode(NetworkMode::SETUP);
     setLinkUp(false);

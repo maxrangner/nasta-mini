@@ -97,6 +97,13 @@ void test_sl_time_local_to_utc_on_the_days_the_clocks_change(void) {
     // Asked at 00:50 UTC (02:50 summer time) about 02:05: the one after the change.
     TEST_ASSERT_TRUE(sl::localToUtc(kOctoberDay + 2 * 3600 + 300, kOctober2027Change - 600, &utc));
     TEST_ASSERT_EQUAL_UINT32(kOctober2027Change + 300, utc);
+    // Asked at 01:05 UTC (the second 02:05) about 02:40: 35 minutes ahead,
+    // not the first 02:40, which was 25 minutes ago.
+    TEST_ASSERT_TRUE(sl::localToUtc(kOctoberDay + 2 * 3600 + 2400, kOctober2027Change + 300, &utc));
+    TEST_ASSERT_EQUAL_UINT32(kOctober2027Change + 2400, utc);
+    // A train one minute past its time is still the first one.
+    TEST_ASSERT_TRUE(sl::localToUtc(kOctoberDay + 2 * 3600 + 1140, kOctober2027Change - 2400, &utc));
+    TEST_ASSERT_EQUAL_UINT32(kOctober2027Change - 2460, utc);
 }
 
 void test_sl_time_swedish_clock(void) {
