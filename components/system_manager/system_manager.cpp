@@ -22,6 +22,15 @@ static uint32_t longTicksToMs(TickType_t ticks) {
     return ticks > UINT32_MAX / portTICK_PERIOD_MS ? UINT32_MAX : ticksToMs(ticks);
 }
 
+// The restarts are over: the setup page stops explaining them. Other saved
+// failures are the network side's.
+static void clearSavedRestarts() {
+    uint32_t code = 0;
+    if (loadStateValue(kStateKeySetupFailure, &code) && code == policy::kCodeRepeatedRestarts) {
+        saveStateValue(kStateKeySetupFailure, 0);
+    }
+}
+
 static void logSetupEnd(eventlog::SetupEndReason reason) {
     eventlog::SetupEndPayload payload { static_cast<uint8_t>(reason) };
     eventLogRecordPayload(eventlog::RecordType::SETUP_END, payload);
@@ -62,6 +71,10 @@ void SystemManager::init() {
     if (repeated_crashes_) {
         ESP_LOGW(TAG, "Repeated restarts detected");
         saveStateValue(kStateKeySetupFailure, policy::kCodeRepeatedRestarts);
+        restarts_saved_ = true;
+    }
+    else {
+        clearSavedRestarts();
     }
 
     button_service_init();
@@ -398,7 +411,7 @@ void SystemManager::checkLeaveSetup(TickType_t now) {
     if (leave_setup_pending_ && static_cast<int32_t>(now - leave_setup_tick_) >= 0) {
         leave_setup_pending_ = false;
         startNormalMode();
-        updateScreen(now);
+        updateScreen(xTaskGetTickCount());
     }
 }
 
@@ -481,7 +494,7 @@ void SystemManager::checkSetupTimeout(TickType_t now) {
     ESP_LOGI(TAG, "Setup timed out");
     logSetupEnd(eventlog::SetupEndReason::TIMEOUT);
     startNormalMode();
-    updateScreen(now);
+    updateScreen(xTaskGetTickCount());
 }
 
 bool SystemManager::hasSelectedDeparture() const {
@@ -497,6 +510,10 @@ void SystemManager::updateScreen(TickType_t now) {
     // `!` 53 clears once the box has run this long without a restart.
     if (repeated_crashes_ && now_ms >= screen::kRepeatedCrashShowMs) {
         repeated_crashes_ = false;
+    }
+    if (restarts_saved_ && now_ms >= screen::kRepeatedCrashShowMs) {
+        restarts_saved_ = false;
+        clearSavedRestarts();
     }
 
     screen::Inputs in;

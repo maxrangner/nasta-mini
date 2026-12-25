@@ -38,6 +38,7 @@ class SystemManager {
     screen::Screen screen_ {};
     TickType_t mode_start_tick_ = 0;    // problem age before the first fetch counts from here
     bool repeated_crashes_ = false;     // `!` 53
+    bool restarts_saved_ = false;       // the setup page explains 53, for as long as `!` 53 can show
     uint8_t local_problem_code_ = 0;    // 52 when saving settings failed
 
     TickType_t setup_started_tick_ = 0;

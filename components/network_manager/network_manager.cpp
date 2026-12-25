@@ -65,6 +65,20 @@ void NetworkManager::setProblem(uint8_t code) {
     // The setup page explains the last setup-related failure.
     if (policy::areaForCode(code) == policy::ProblemArea::SETUP_NEEDED) {
         saveStateValue(kStateKeySetupFailure, code);
+        setup_failure_saved_ = true;
+    }
+}
+
+// Departures arrive, so the Wi-Fi settings and the stop work: the setup page
+// has nothing left to explain. Repeated restarts (53) are SystemManager's.
+void NetworkManager::clearSetupFailure() {
+    if (!setup_failure_saved_) {
+        return;
+    }
+    setup_failure_saved_ = false;
+    uint32_t code = 0;
+    if (loadStateValue(kStateKeySetupFailure, &code) && code != 0 && code != policy::kCodeRepeatedRestarts) {
+        saveStateValue(kStateKeySetupFailure, 0);
     }
 }
 
@@ -393,6 +407,7 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         if (policy::areaForCode(network_state_.problem_code) != policy::ProblemArea::WIFI) {
             setProblem(0);
         }
+        clearSetupFailure();
 
         // The new firmware works end to end: cancel a pending rollback.
         if (!app_marked_valid_) {

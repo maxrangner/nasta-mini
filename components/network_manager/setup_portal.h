@@ -14,5 +14,8 @@ struct PortalContext {
 bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, const DeviceSettings& settings);
 void stopSetupPortal(httpd_handle_t* server);
 void pollSetupPortal();
-// xTaskGetTickCount() of the last request to the page (0 = none yet).
+// xTaskGetTickCount() of the last request of any kind, the phone's own
+// background checks too (0 = none yet).
 TickType_t setupPortalLastRequestTick();
+// The same for the setup page's own requests: someone is using the page.
+TickType_t setupPortalLastPageTick();

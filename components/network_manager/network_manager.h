@@ -63,7 +63,7 @@ class NetworkManager {
     bool sta_connected_ = false;        // the station has an IP (after a good Wi-Fi test)
     bool stops_packed_ = false;         // the list is arriving as gzip
     stops::StopListParser stops_parser_ {};
-    TickType_t last_progress_request_ = 0;
+    TickType_t last_progress_page_ = 0;
     TickType_t last_progress_sent_ = 0;
 
     // Wi-Fi connection in normal mode (never gives up, see connection_machine.h).
@@ -71,6 +71,7 @@ class NetworkManager {
     uint32_t last_drops_ = 0;           // the driver's drop count at the last look
     bool ever_connected_ = true;        // these exact settings have connected before
     uint32_t settings_hash_ = 0;
+    bool setup_failure_saved_ = true;   // the setup page may have a failure to explain (after a restart: unknown)
 
     // SL fetches.
     bool fetch_now_ = false;
@@ -108,6 +109,7 @@ class NetworkManager {
     void setLinkUp(bool up);
     void checkModeRequest();
     void setProblem(uint8_t code);
+    void clearSetupFailure();
     void sendNetworkState();
     bool buildApiUrl();
     bool ensureWifi(TickType_t now);

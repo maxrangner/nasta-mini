@@ -4,6 +4,7 @@
 #include <initializer_list>
 
 #include "display.h"
+#include "settings_storage.h"
 #include "system_manager.h"
 #include "event_log.h"
 
@@ -28,6 +29,7 @@ static DisplayState last_display_state {};
 static DisplayAnimation last_animation = DisplayAnimation::NONE;
 static uint32_t ripple_count = 0;
 static TickType_t fake_tick = 0;
+static uint32_t saved_setup_failure = 0;
 static bool save_settings_result = true;
 extern BootSummary g_stub_boots[8];
 extern size_t g_stub_boot_count;
@@ -208,6 +210,7 @@ void setUp(void)
     last_animation = DisplayAnimation::NONE;
     ripple_count = 0;
     fake_tick = 0;
+    saved_setup_failure = 0;
     save_settings_result = true;
     g_stub_boot_count = 0;
     test_display = Display {};
@@ -339,11 +342,18 @@ bool loadDeviceSettings(DeviceSettings* settings) {
     return true;
 }
 
-bool loadStateValue(const char*, uint32_t*) {
-    return false;
+bool loadStateValue(const char* key, uint32_t* value) {
+    if (strcmp(key, kStateKeySetupFailure) != 0) {
+        return false;
+    }
+    *value = saved_setup_failure;
+    return true;
 }
 
-bool saveStateValue(const char*, uint32_t) {
+bool saveStateValue(const char* key, uint32_t value) {
+    if (strcmp(key, kStateKeySetupFailure) == 0) {
+        saved_setup_failure = value;
+    }
     return true;
 }
 
@@ -531,6 +541,68 @@ void test_system_manager_repeated_crashes_show_bang_until_setup_opens(void)
 
     sendSystemEvent(SystemEventType::FORCE_SETUP);
     TEST_ASSERT_EQUAL(SystemState::SETUP, currentDisplayState().system_state);
+}
+
+// The setup page explains the restarts for an hour, also after setup opened.
+void test_system_manager_repeated_crashes_are_explained_for_an_hour(void)
+{
+    for (size_t i = 0; i < 3; i++) {
+        g_stub_boots[i].reset_reason = 4;   // panic
+        g_stub_boots[i].prev_uptime_s = 60;
+    }
+    g_stub_boot_count = 3;
+    restartSystemManager();
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    TEST_ASSERT_EQUAL_UINT32(53, saved_setup_failure);
+
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    advanceMs(59 * 60 * 1000);
+    currentDisplayState();
+    TEST_ASSERT_EQUAL_UINT32(53, saved_setup_failure);
+
+    advanceMs(60 * 1000);
+    currentDisplayState();
+    TEST_ASSERT_EQUAL_UINT32(0, saved_setup_failure);
+}
+
+// A start without repeated restarts forgets an old 53, but not a Wi-Fi or
+// stop failure: that one goes when departures arrive.
+void test_system_manager_start_forgets_only_old_restarts(void)
+{
+    saved_setup_failure = 53;
+    restartSystemManager();
+    TEST_ASSERT_EQUAL_UINT32(0, saved_setup_failure);
+
+    saved_setup_failure = 41;
+    restartSystemManager();
+    TEST_ASSERT_EQUAL_UINT32(41, saved_setup_failure);
+}
+
+void test_system_manager_setup_times_out_without_page_activity(void)
+{
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    NetworkState network_state {};
+    network_state.mode = NetworkMode::SETUP;
+    sendNetworkState(network_state);
+    drainNetworkQueue();
+
+    // Activity after 9 min: the 10 min start again.
+    advanceMs(9 * 60 * 1000);
+    sendSystemEvent(SystemEventType::SETUP_PROGRESS);
+    advanceMs(9 * 60 * 1000);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    assertNoModeRequested();
+
+    advanceMs(60 * 1000);
+    SystemManagerHostTestAccess::checkSetupTimeout(*system_manager);
+    assertModeRequested(NetworkMode::NORMAL);
+
+    // The network side answers: the spinner, not a problem.
+    network_state = NetworkState {};
+    network_state.mode = NetworkMode::NORMAL;
+    sendNetworkState(network_state);
+    TEST_ASSERT_EQUAL(SystemState::CONNECTING, currentDisplayState().system_state);
 }
 
 void test_system_manager_failed_save_shows_cross_52(void)

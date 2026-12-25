@@ -229,8 +229,10 @@ void NetworkManager::tickSetup(TickType_t now) {
     }
 
     // Someone is using the page: SystemManager restarts its setup timeout.
-    if (last_request != last_progress_request_ && elapsedMs(now, last_progress_sent_) >= kProgressPingMs) {
-        last_progress_request_ = last_request;
+    TickType_t last_page = setupPortalLastPageTick();
+    if (last_page != 0 && last_page != last_progress_page_ &&
+        elapsedMs(now, last_progress_sent_) >= kProgressPingMs) {
+        last_progress_page_ = last_page;
         last_progress_sent_ = now;
         SystemEvent event {};
         event.type = SystemEventType::SETUP_PROGRESS;

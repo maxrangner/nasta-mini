@@ -50,6 +50,7 @@ static DeviceSettings s_setup_settings = {};
 static PortalContext s_context = {};
 static char s_token[setupapi::kTokenLength + 1] = {};
 static std::atomic<TickType_t> s_last_request_tick {0};
+static std::atomic<TickType_t> s_last_page_tick {0};
 static uint32_t s_next_save_id = 1;
 // The handlers' buffers. One request at a time (the web server has one task),
 // so they share them. They exist only while the portal is open.
@@ -73,6 +74,10 @@ static void freeMemory() {
 
 TickType_t setupPortalLastRequestTick() {
     return s_last_request_tick.load();
+}
+
+TickType_t setupPortalLastPageTick() {
+    return s_last_page_tick.load();
 }
 
 static void noteRequest() {
@@ -108,7 +113,7 @@ static bool requestIsForSetupHost(httpd_req_t* req) {
 // WPA3 protects the air, not the page: API requests must name the box as
 // host (no DNS rebinding), come from its own page (Origin) and, when they
 // change something, carry this setup's token.
-static bool apiRequestAllowed(httpd_req_t* req, bool needs_token) {
+static bool isPageRequest(httpd_req_t* req, bool needs_token) {
     if (!requestIsForSetupHost(req)) {
         return false;
     }
@@ -130,6 +135,17 @@ static bool apiRequestAllowed(httpd_req_t* req, bool needs_token) {
         return false;
     }
     return setupapi::tokenMatches(s_token, token);
+}
+
+// Only the page's own requests count as someone using it. A joined phone's
+// background checks don't, or setup would never time out. (Opening the page
+// counts too: it asks for /api/state at once.)
+static bool apiRequestAllowed(httpd_req_t* req, bool needs_token) {
+    if (!isPageRequest(req, needs_token)) {
+        return false;
+    }
+    s_last_page_tick.store(xTaskGetTickCount());
+    return true;
 }
 
 static bool readBody(httpd_req_t* req, char* body, size_t body_size) {
@@ -505,6 +521,7 @@ static bool sendDiagnosticsPiece(httpd_req_t* req, DiagnosticsText* text) {
         return false;   // setup is closing; don't hold it up
     }
     noteRequest();   // a long download is not an idle phone
+    s_last_page_tick.store(xTaskGetTickCount());
     esp_err_t err = httpd_resp_send_chunk(req, text->buffer, text->length);
     text->length = 0;
     return err == ESP_OK;
@@ -770,6 +787,7 @@ bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, cons
     snprintf(s_token, sizeof(s_token), "%s", context.token != nullptr ? context.token : "");
     s_context.token = nullptr;
     s_last_request_tick.store(0);
+    s_last_page_tick.store(0);
 
     freeMemory();
     s_memory = static_cast<PortalMemory*>(heap_caps_calloc(1, sizeof(PortalMemory), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
