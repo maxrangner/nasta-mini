@@ -32,6 +32,7 @@ void test_system_manager_failed_save_is_reported_to_the_page(void);
 void test_system_manager_display_preview_rolls_back_unless_saved(void);
 void test_system_manager_holding_the_button_in_setup_keeps_the_code(void);
 void test_system_manager_failed_save_clears_when_setup_is_cancelled(void);
+void test_system_manager_every_press_down_starts_a_ripple(void);
 
 int main(void)
 {
@@ -69,6 +70,7 @@ int main(void)
     RUN_TEST(test_system_manager_display_preview_rolls_back_unless_saved);
     RUN_TEST(test_system_manager_holding_the_button_in_setup_keeps_the_code);
     RUN_TEST(test_system_manager_failed_save_clears_when_setup_is_cancelled);
+    RUN_TEST(test_system_manager_every_press_down_starts_a_ripple);
 
     return UNITY_END();
 }

@@ -30,4 +30,9 @@ void holdFill(Frame& frame, uint8_t rows, uint8_t level);
 void arrowLeft(Frame& frame, uint8_t level);
 void arrowRight(Frame& frame, uint8_t level);
 
+// Drawn over what the frame already holds: one square ring around the centre
+// (0 = the middle four LEDs, 3 = the outer edge) with its LEDs inverted.
+// A dark LED turns white, a lit one goes dark.
+void invertRing(Frame& frame, uint8_t ring, uint8_t level);
+
 }

@@ -200,4 +200,18 @@ void arrowRight(Frame& frame, uint8_t level) {
     drawGraphic(frame, kArrowRight, white(level));
 }
 
+void invertRing(Frame& frame, uint8_t ring, uint8_t level) {
+    for (int8_t row = 0; row < Frame::kWidth; row++) {
+        for (int8_t col = 0; col < Frame::kWidth; col++) {
+            // Steps out from the centre, which lies between the LEDs.
+            const int8_t from_row = row < 4 ? 3 - row : row - 4;
+            const int8_t from_col = col < 4 ? 3 - col : col - 4;
+            if ((from_row > from_col ? from_row : from_col) != ring) continue;
+
+            Rgb& led = frame.px[row * Frame::kWidth + col];
+            led = led == Rgb {} ? white(level) : Rgb {};
+        }
+    }
+}
+
 }

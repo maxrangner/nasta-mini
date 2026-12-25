@@ -307,6 +307,104 @@ void test_display_hold_fill_covers_everything(void)
     ASSERT_GRAPHIC(kCross, 5, 0, 0);
 }
 
+// ---- The ripple on a press ----
+
+// The ring's LEDs, 0 = the middle four, 3 = the outer edge.
+static bool inRing(uint8_t i, uint8_t ring) {
+    static const char* const kRings[8] = {
+        "33333333",
+        "32222223",
+        "32111123",
+        "32100123",
+        "32100123",
+        "32111123",
+        "32222223",
+        "33333333",
+    };
+    return kRings[i / 8][i % 8] == '0' + ring;
+}
+
+void test_display_ripple_goes_out_from_the_centre_in_four_rings(void)
+{
+    showState(scenarioState(SystemState::BOOT));    // a dark screen
+    display->playRipple();
+
+    for (uint8_t ring = 0; ring < 4; ring++) {
+        for (uint32_t ms = 0; ms < kRippleRingMs; ms += 10) {
+            runMs(10, 10);
+            for (uint8_t i = 0; i < 64; i++) {
+                TEST_ASSERT_TRUE(shown.px[i] == (inRing(i, ring) ? Rgb { 5, 5, 5 } : Rgb {}));
+            }
+        }
+    }
+
+    // 0.2 s in all.
+    TEST_ASSERT_EQUAL_UINT32(200, kRippleMs);
+    runMs(10, 10);
+    ASSERT_DARK();
+}
+
+void test_display_ripple_inverts_what_is_shown(void)
+{
+    showState(departureState("8 min", 4));      // green
+    Frame number = shown;
+    display->playRipple();
+
+    for (uint8_t ring = 0; ring < 4; ring++) {
+        runMs(kRippleRingMs, kRippleRingMs);
+        for (uint8_t i = 0; i < 64; i++) {
+            Rgb expected = number.px[i];
+            if (inRing(i, ring)) expected = expected == Rgb {} ? Rgb { 5, 5, 5 } : Rgb {};
+            TEST_ASSERT_TRUE(shown.px[i] == expected);
+        }
+    }
+
+    runMs(100);
+    assertFrame(number, __LINE__);
+}
+
+void test_display_ripple_shows_on_every_layer_and_at_low_brightness(void)
+{
+    // Over an animation.
+    showState(departureState("8 min"));
+    display->playAnimation(DisplayAnimation::DIRECTION_LEFT);
+    display->playRipple();
+    runMs(100);
+    TEST_ASSERT_TRUE(shown.px[27] == (kArrowLeft[27] == 1 ? Rgb {} : Rgb { 5, 5, 5 }));
+
+    // Over the long-press fill: the full rows turn dark where the ring is.
+    newDisplay();
+    DisplayState held = departureState("8 min");
+    held.hold_rows = 8;
+    display->setState(held);
+    display->playRipple();
+    runMs(100);
+    TEST_ASSERT_TRUE(shown.px[27] == Rgb {});
+    TEST_ASSERT_TRUE(shown.px[0] == (Rgb { 5, 5, 5 }));
+
+    // At Low the ring is as dim as the rest.
+    newDisplay();
+    DisplayState low = scenarioState(SystemState::BOOT);
+    low.brightness = DisplayBrightness::LOW;
+    display->setState(low);
+    display->playRipple();
+    runMs(100);
+    TEST_ASSERT_TRUE(shown.px[27] == (Rgb { 1, 1, 1 }));
+}
+
+// A second press while the rings still go starts them again from the centre.
+void test_display_ripple_starts_again_on_a_new_press(void)
+{
+    showState(scenarioState(SystemState::BOOT));
+    display->playRipple();
+    runMs(120, 20);
+    TEST_ASSERT_TRUE(shown.px[27] == Rgb {});
+
+    display->playRipple();
+    runMs(20, 20);
+    TEST_ASSERT_TRUE(shown.px[27] == (Rgb { 5, 5, 5 }));
+}
+
 // ---- Departures ----
 
 void test_display_shows_minutes_for_numeric_departure_text(void)

@@ -26,6 +26,7 @@ static SystemManager* system_manager = nullptr;
 static Display test_display {};
 static DisplayState last_display_state {};
 static DisplayAnimation last_animation = DisplayAnimation::NONE;
+static uint32_t ripple_count = 0;
 static TickType_t fake_tick = 0;
 static bool save_settings_result = true;
 extern BootSummary g_stub_boots[8];
@@ -204,6 +205,7 @@ void setUp(void)
     test_queues = makeQueues();
     last_display_state = DisplayState {};
     last_animation = DisplayAnimation::NONE;
+    ripple_count = 0;
     fake_tick = 0;
     save_settings_result = true;
     g_stub_boot_count = 0;
@@ -358,6 +360,10 @@ void Display::setState(const DisplayState& display_state) {
 
 void Display::playAnimation(DisplayAnimation animation) {
     last_animation = animation;
+}
+
+void Display::playRipple() {
+    ripple_count++;
 }
 
 void Display::update(uint32_t now_ms) {
@@ -557,6 +563,24 @@ void test_system_manager_hold_fill_grows_from_half_a_second(void)
 
     sendSystemEvent(SystemEventType::BUTTON_CANCEL);
     TEST_ASSERT_EQUAL_UINT8(0, currentDisplayState().hold_rows);
+}
+
+void test_system_manager_every_press_down_starts_a_ripple(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0, ripple_count);
+
+    sendSystemEvent(SystemEventType::BUTTON_DOWN);
+    TEST_ASSERT_EQUAL_UINT32(1, ripple_count);
+
+    // Letting go adds nothing.
+    sendSystemEvent(SystemEventType::SHORT_PRESS);
+    TEST_ASSERT_EQUAL_UINT32(1, ripple_count);
+
+    // Also in setup, where a press may do nothing else.
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    sendSystemEvent(SystemEventType::BUTTON_DOWN);
+    sendSystemEvent(SystemEventType::BUTTON_CANCEL);
+    TEST_ASSERT_EQUAL_UINT32(2, ripple_count);
 }
 
 void test_system_manager_mode_request_gets_through_a_full_command_queue(void)

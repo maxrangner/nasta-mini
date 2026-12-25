@@ -383,6 +383,8 @@ void SystemManager::handleSystemEvent(const SystemEvent& system_event) {
         case SystemEventType::BUTTON_DOWN:
             button_down_ = true;
             button_down_tick_ = xTaskGetTickCount();
+            // Every press is answered at once, whatever it goes on to do.
+            display_->playRipple();
             break;
 
         case SystemEventType::SHORT_PRESS:

@@ -109,6 +109,11 @@ void Display::playAnimation(DisplayAnimation animation) {
     animation_starting_ = true;
 }
 
+void Display::playRipple() {
+    ripple_ = true;
+    ripple_starting_ = true;
+}
+
 void Display::update(uint32_t now_ms) {
     Frame frame {};
     drawFrame(frame, now_ms);
@@ -135,6 +140,17 @@ void Display::drawFrame(Frame& frame, uint32_t now_ms) {
         drawAnimation(frame, now_ms - animation_start_ms_);
     } else {
         drawState(frame, now_ms);
+    }
+
+    if (ripple_starting_) {
+        ripple_start_ms_ = now_ms;
+        ripple_starting_ = false;
+    }
+    if (ripple_ && now_ms - ripple_start_ms_ >= kRippleMs) {
+        ripple_ = false;
+    }
+    if (ripple_) {
+        scene::invertRing(frame, static_cast<uint8_t>((now_ms - ripple_start_ms_) / kRippleRingMs), level());
     }
 }
 

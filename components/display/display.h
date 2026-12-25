@@ -44,15 +44,20 @@ static constexpr uint32_t kDirectionArrowMs = 500;
 static constexpr uint32_t kShowCodeMs = 3000;
 static constexpr uint32_t kLockoutMs = 3000;
 
+// The ripple on a press: four square rings from the centre, one at a time.
+static constexpr uint32_t kRippleRingMs = 50;
+static constexpr uint32_t kRippleMs = 4 * kRippleRingMs;
+
 // Builds each frame from the state and the time, in layers: the screen for
 // the state, or a running animation in its place, or the long-press fill over
-// everything. Time is the caller's clock in ms; nothing counts update() calls,
+// everything; the press ripple goes on top of them all. Time is the caller's clock in ms; nothing counts update() calls,
 // so the display looks the same however often it is updated.
 class Display {
 public:
     void init();
     void setState(const DisplayState& state);
     void playAnimation(DisplayAnimation animation);
+    void playRipple();
     // Builds the frame for this moment and sends it to the LEDs.
     void update(uint32_t now_ms);
 
@@ -65,6 +70,9 @@ private:
     uint32_t animation_start_ms_ = 0;
     bool message_starting_ = true;
     uint32_t message_start_ms_ = 0;
+    bool ripple_ = false;
+    bool ripple_starting_ = false;
+    uint32_t ripple_start_ms_ = 0;
 
     void drawFrame(Frame& frame, uint32_t now_ms);
     void drawAnimation(Frame& frame, uint32_t elapsed_ms) const;
