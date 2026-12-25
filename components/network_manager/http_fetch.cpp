@@ -63,6 +63,9 @@ bool HttpFetch::fail(eventlog::FetchError error, int http_status, esp_err_t err)
 void HttpFetch::close() {
     if (client_ != nullptr) {
         esp_http_client_close(client_);
+        // Body bytes that came with the headers and were never read would
+        // otherwise be handed out as the start of the next reply.
+        esp_http_client_clear_response_buffer(client_);
     }
     connected_ = false;
 }
@@ -75,6 +78,7 @@ bool HttpFetch::sendAndReadHeaders(bool* connect_failed) {
     content_length_ = 0;
     date_s_ = 0;
     age_s_ = 0;
+    esp_task_wdt_reset();   // a new connection can take many seconds (DNS, TCP, TLS)
     esp_err_t err = esp_http_client_open(client_, 0);
     if (err != ESP_OK) {
         // The TLS layer's last error tells DNS, TCP and TLS failures apart.
@@ -134,20 +138,15 @@ bool HttpFetch::begin(const char* url, bool accept_gzip) {
     bool connect_failed = false;
     bool ok = sendAndReadHeaders(&connect_failed);
     bool server_had_closed = false;
-    if (!ok && had_connection && !opened_) {
+    if (!ok && had_connection && !opened_ && esp_err_ != ESP_ERR_HTTP_EAGAIN) {
         // The kept connection was dead (the server closes idle ones without
-        // telling). Open a new one and ask again, once.
+        // telling). Open a new one and ask again, once. Not after a timeout:
+        // the server may just be slow, and asking twice costs quota.
         ESP_LOGI(TAG, "The kept connection was closed, connecting again");
         close();
         server_had_closed = true;
         ok = sendAndReadHeaders(&connect_failed);
     }
-    if (!ok) {
-        close();
-        return fail(connect_failed ? eventlog::FetchError::CONNECT : eventlog::FetchError::HEADERS, 0, esp_err_);
-    }
-
-    connected_ = true;
     if (opened_) {
         open_cause_ = server_had_closed ? OpenCause::SERVER_CLOSED
                     : previous_failed ? OpenCause::AFTER_FAILURE
@@ -158,6 +157,12 @@ bool HttpFetch::begin(const char* url, bool accept_gzip) {
             ? static_cast<uint32_t>((esp_timer_get_time() - connected_before_us) / 1000000)
             : 0;
     }
+    if (!ok) {
+        close();
+        return fail(connect_failed ? eventlog::FetchError::CONNECT : eventlog::FetchError::HEADERS, 0, esp_err_);
+    }
+
+    connected_ = true;
     requests_++;
 
     int status = esp_http_client_get_status_code(client_);
