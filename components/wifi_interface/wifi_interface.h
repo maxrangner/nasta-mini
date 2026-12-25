@@ -9,12 +9,16 @@
 #include "settings.h"
 #include <atomic>
 
-// What the driver and netif report right now, independent of events.
+// What the driver and netif report right now.
 struct LinkStatus {
     bool associated = false;   // joined the router
     bool interface_up = false;
     bool has_ip = false;
     int8_t rssi = 0;
+    // Times the station was disconnected or an attempt failed, not counting
+    // when we left ourselves, and the reason of the last one.
+    uint32_t drops = 0;
+    uint8_t drop_reason = 0;
 };
 
 // WifiInterface is a thin Wi-Fi helper owned by NetworkManager.
@@ -62,4 +66,7 @@ private:
     bool wifi_initialized_ = false;
     bool handlers_registered_ = false;
     std::atomic<uint8_t> wrong_codes_ {0};
+    // Written by the event handler, read by the network task (linkStatus()).
+    std::atomic<uint32_t> drops_ {0};
+    std::atomic<uint8_t> drop_reason_ {0};
 };

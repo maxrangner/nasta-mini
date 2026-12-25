@@ -7,7 +7,6 @@ enum class WifiLinkEvent {
     LINK_DISCONNECTED,      // carries the disconnect reason
     LINK_CONNECTED_STA,     // got an IP address
     LINK_AP_ACTIVE,
-    LINK_ASSOCIATED,        // joined the router, no IP yet
     LINK_LOST_IP,
     LINK_AP_PHONE_JOINED,   // a phone joined the setup network
     LINK_AP_PHONE_LEFT,

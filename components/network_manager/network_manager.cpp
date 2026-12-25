@@ -142,8 +142,7 @@ bool NetworkManager::ensureWifi(TickType_t now) {
 
     wifi_ready_ = true;
     if (mode_ == Mode::NORMAL) {
-        runWifiAction(connection_.start(nowMs(now), ever_connected_, wifi_interface_.linkStatus().associated), now);
-        publishConnection(now);
+        startConnection(now);
     }
     else if (mode_ == Mode::SETUP) {
         // Re-run setup start now that Wi-Fi works.
@@ -188,10 +187,16 @@ void NetworkManager::startNormal(const DeviceSettings& settings) {
     sendNetworkState();
 
     if (wifi_ready_) {
-        TickType_t now = xTaskGetTickCount();
-        runWifiAction(connection_.start(nowMs(now), ever_connected_, wifi_interface_.linkStatus().associated), now);
-        publishConnection(now);
+        startConnection(xTaskGetTickCount());
     }
+}
+
+// A full Wi-Fi start with the applied settings. Drops the driver counted
+// before now (the setup page's Wi-Fi tests) are not this connection's.
+void NetworkManager::startConnection(TickType_t now) {
+    last_drops_ = wifi_interface_.linkStatus().drops;
+    runWifiAction(connection_.start(nowMs(now), ever_connected_, last_drops_), now);
+    publishConnection(now);
 }
 
 // Leaving normal mode: no connection is kept and nothing is fetched. The
@@ -284,49 +289,36 @@ void NetworkManager::publishConnection(TickType_t now) {
     sendNetworkState();
 }
 
+// Wi-Fi events matter in setup (the setup network, phones, the scan, the
+// Wi-Fi test). In normal mode an event only woke the task: the connection is
+// followed by reading the link each loop (tickNormal()).
 void NetworkManager::handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now) {
     if (mode_ == Mode::SETUP) {
         handleSetupWifiEvent(event, reason, now);
-        return;
     }
-
-    if (mode_ != Mode::NORMAL) {
-        return;
-    }
-
-    policy::LinkEvent link_event;
-    switch (event) {
-        case WifiLinkEvent::LINK_ASSOCIATED:
-            link_event = policy::LinkEvent::ASSOCIATED;
-            break;
-        case WifiLinkEvent::LINK_CONNECTED_STA:
-            link_event = policy::LinkEvent::GOT_IP;
-            break;
-        case WifiLinkEvent::LINK_DISCONNECTED:
-            link_event = policy::LinkEvent::DISCONNECTED;
-            break;
-        case WifiLinkEvent::LINK_LOST_IP:
-            link_event = policy::LinkEvent::LOST_IP;
-            break;
-        default:
-            return;
-    }
-
-    runWifiAction(connection_.onEvent(link_event, reason, nowMs(now)), now);
-    publishConnection(now);
 }
 
-// Runs every tick: deadlines, scheduled retries and a direct link check,
-// because events can be lost (full queue).
+// Runs every loop: shows the connection machine the link as it is now and
+// carries out what it asks for.
 void NetworkManager::processConnection(TickType_t now) {
-    LinkStatus link = wifi_interface_.linkStatus();
+    LinkStatus status = wifi_interface_.linkStatus();
+    policy::Link link;
+    link.joined = status.associated;
+    link.has_ip = status.has_ip;
+    link.drops = status.drops;
+    link.drop_reason = status.drop_reason;
+
     bool was_up = connection_.linkUp();
-    policy::WifiAction action = connection_.tick(nowMs(now), link.associated, link.has_ip);
-    if (was_up && !connection_.linkUp()) {
+    bool driver_said_so = status.drops != last_drops_;
+    last_drops_ = status.drops;
+    policy::WifiAction action = connection_.tick(nowMs(now), link);
+    if (was_up && !connection_.linkUp() && !driver_said_so) {
+        // Lost without a word from the driver (which logs its own
+        // disconnects): the log gets its line here.
         ESP_LOGW(TAG, "Link check: associated %d, up %d, IP %d",
-                 link.associated, link.interface_up, link.has_ip);
+                 status.associated, status.interface_up, status.has_ip);
         eventlog::WifiDisconnectPayload payload {};
-        payload.rssi = link.rssi;
+        payload.rssi = status.rssi;
         eventLogRecordPayload(eventlog::RecordType::WIFI_DISCONNECT, payload);
     }
     runWifiAction(action, now);

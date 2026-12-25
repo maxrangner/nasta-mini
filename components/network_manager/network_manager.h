@@ -68,6 +68,7 @@ class NetworkManager {
 
     // Wi-Fi connection in normal mode (never gives up, see connection_machine.h).
     policy::ConnectionMachine connection_ {};
+    uint32_t last_drops_ = 0;           // the driver's drop count at the last look
     bool ever_connected_ = true;        // these exact settings have connected before
     uint32_t settings_hash_ = 0;
 
@@ -140,6 +141,7 @@ class NetworkManager {
     void failStopList(const char* why);
     void runDeparturePreview(uint32_t site_id);
     void handleSaveResult(uint32_t request_id, bool ok);
+    void startConnection(TickType_t now);
     void runWifiAction(policy::WifiAction action, TickType_t now);
     void publishConnection(TickType_t now);
     void processConnection(TickType_t now);

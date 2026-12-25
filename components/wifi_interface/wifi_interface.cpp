@@ -146,6 +146,10 @@ LinkStatus WifiInterface::linkStatus() const {
                         esp_netif_get_ip_info(sta_netif_, &ip_info) == ESP_OK &&
                         ip_info.ip.addr != 0;
     }
+    // The count first: once it has changed, the reason read after it is the
+    // new one (the handler writes the reason first).
+    status.drops = drops_.load();
+    status.drop_reason = drop_reason_.load();
     return status;
 }
 
@@ -254,6 +258,21 @@ void WifiInterface::wifiEventCallback(void* arg,
         self->countWrongCode();
         return;
     }
+    // The connection is followed by reading the link (linkStatus()), not by
+    // these events. What only an event can tell is kept here: that the driver
+    // gave up or was thrown out, and why.
+    if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED && event_data != nullptr) {
+        uint8_t reason = static_cast<const wifi_event_sta_disconnected_t*>(event_data)->reason;
+        // ASSOC_LEAVE is the station leaving because we told it to
+        // (esp_wifi_disconnect() or esp_wifi_stop()): not a failure.
+        if (reason != WIFI_REASON_ASSOC_LEAVE) {
+            self->drop_reason_.store(reason);
+            self->drops_.fetch_add(1);
+        }
+    }
+
+    // To the network task: setup needs some of them, and in normal mode any
+    // of them wakes the task so it reads the link at once.
     WifiLinkEvent event {};
     if (self->toWifiLinkEvent(event_base, event_id, &event)) {
         uint8_t reason = 0;
@@ -365,10 +384,6 @@ bool WifiInterface::toWifiLinkEvent(esp_event_base_t base, int32_t id, WifiLinkE
         return true;
     }
 
-    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
-        *event = WifiLinkEvent::LINK_ASSOCIATED;
-        return true;
-    }
 
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         *event = WifiLinkEvent::LINK_DISCONNECTED;
