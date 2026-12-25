@@ -360,7 +360,8 @@ void Display::playAnimation(DisplayAnimation animation) {
     last_animation = animation;
 }
 
-void Display::update() {
+void Display::update(uint32_t now_ms) {
+    (void)now_ms;
 }
 
 void test_system_manager_start_runtime_queues_start_normal_mode_when_loaded_settings_are_valid(void)

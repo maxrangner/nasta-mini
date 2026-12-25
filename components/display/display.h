@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "frame.h"
 #include "message_types.h"
 
 class LedMatrix;
@@ -27,35 +28,50 @@ struct DisplayState {
     char setup_code[kSetupCodeLength + 1] = {};   // in setup: the network's code
 };
 
-// Setup code cycle: a white `>` then the 4 digit pairs, about 2 s each.
-static constexpr uint32_t kSetupCodeSlotFrames = 20;
+// Setup code cycle: a white `>` then the 4 digit pairs, 2 s each.
+static constexpr uint32_t kSetupCodeSlotMs = 2000;
 
-// Problem message sequence: the symbol for about 5 s, then each word frame
-// for about 1 s (frames are 100 ms). Returns the 2-character text to show at
-// this point, or nullptr while the symbol shows.
-static constexpr uint32_t kProblemSymbolFrames = 50;
-static constexpr uint32_t kProblemWordFrames = 10;
+// Problem message sequence: the symbol for 5 s, then each word for 1 s.
+// Returns the 2-character text to show this long after the message started,
+// or nullptr while the symbol shows.
+static constexpr uint32_t kProblemSymbolMs = 5000;
+static constexpr uint32_t kProblemWordMs = 1000;
 const char* problemSequenceText(ProblemSymbol symbol, ProblemWord word, uint8_t code,
-                                uint32_t frame, char code_text[3]);
+                                uint32_t elapsed_ms, char code_text[3]);
 
+// How long the short animations run.
+static constexpr uint32_t kDirectionArrowMs = 500;
+static constexpr uint32_t kShowCodeMs = 3000;
+static constexpr uint32_t kLockoutMs = 3000;
+
+// Builds each frame from the state and the time, in layers: the screen for
+// the state, or a running animation in its place, or the long-press fill over
+// everything. Time is the caller's clock in ms; nothing counts update() calls,
+// so the display looks the same however often it is updated.
 class Display {
 public:
     void init();
     void setState(const DisplayState& state);
     void playAnimation(DisplayAnimation animation);
-    void update();
+    // Builds the frame for this moment and sends it to the LEDs.
+    void update(uint32_t now_ms);
 
 private:
     LedMatrix* matrix_ = nullptr;
     DisplayState state_ {};
     DisplayAnimation animation_ = DisplayAnimation::NONE;
-    uint32_t frame_ = 0;
-    uint32_t anim_frame_ = 0;
-    uint32_t problem_frame_ = 0;
+    // An animation and a message start at the first update after they are set.
+    bool animation_starting_ = false;
+    uint32_t animation_start_ms_ = 0;
+    bool message_starting_ = true;
+    uint32_t message_start_ms_ = 0;
 
-    void renderState();
-    void showDeparture();
-    void showProblem();
-    void showSetup();
-    void problemColor(uint8_t* r, uint8_t* g, uint8_t* b) const;
+    void drawFrame(Frame& frame, uint32_t now_ms);
+    void drawAnimation(Frame& frame, uint32_t elapsed_ms) const;
+    void drawState(Frame& frame, uint32_t now_ms) const;
+    void drawDeparture(Frame& frame, uint32_t now_ms) const;
+    void drawProblem(Frame& frame, uint32_t elapsed_ms) const;
+    void drawSetup(Frame& frame, uint32_t now_ms) const;
+    uint8_t level() const;
+    Rgb problemColor() const;
 };

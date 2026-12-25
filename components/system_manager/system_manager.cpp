@@ -563,7 +563,7 @@ void SystemManager::systemTask(void* pvParameters) {
         self->updateScreen(xTaskGetTickCount());
 
         self->display_->setState(self->buildDisplayState());
-        self->display_->update();
+        self->display_->update(ticksToMs(xTaskGetTickCount()));
         vTaskDelayUntil(&next_update, pdMS_TO_TICKS(self->kUpdateInterval_));
     }
 }

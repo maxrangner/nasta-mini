@@ -77,11 +77,16 @@ add_host_test(nasta_mini_display_unit_tests
     SOURCES
         main/display_unit_tests_main.cpp
         ../components/display/display.cpp
+        ../components/display/scenes.cpp
         ../components/display/test/display_unit_test.cpp
+        ../components/common/crc32.cpp
     INCLUDE_DIRS
         support
         ../components/common
         ../components/display
+)
+target_compile_definitions(nasta_mini_display_unit_tests PRIVATE
+    FIXTURE_DIR="${CMAKE_CURRENT_LIST_DIR}/fixtures"
 )
 
 add_host_test(nasta_mini_event_log_unit_tests

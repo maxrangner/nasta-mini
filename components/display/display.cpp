@@ -1,24 +1,19 @@
 #include "display.h"
 #include "led_matrix.h"
+#include "scenes.h"
 
 #include <ctype.h>
 #include <string.h>
 
 static LedMatrix matrix_instance {};
 
-static constexpr uint32_t kDirectionHoldFrames_ = 5;
-static constexpr uint32_t kShowCodeFrames_ = 30;
-static constexpr uint32_t kLockoutFrames_ = 30;
-
-struct DepartureColor { uint8_t red; uint8_t green; uint8_t blue; };
-
-static uint32_t animationFrameLimit(DisplayAnimation animation) {
+static uint32_t animationMs(DisplayAnimation animation) {
     switch (animation) {
-        case DisplayAnimation::BOOT:            return LedMatrix::kBootFrameCount;
+        case DisplayAnimation::BOOT:            return scene::kBootMs;
         case DisplayAnimation::DIRECTION_LEFT:
-        case DisplayAnimation::DIRECTION_RIGHT: return kDirectionHoldFrames_;
-        case DisplayAnimation::SHOW_CODE:       return kShowCodeFrames_;
-        case DisplayAnimation::LOCKOUT:         return kLockoutFrames_;
+        case DisplayAnimation::DIRECTION_RIGHT: return kDirectionArrowMs;
+        case DisplayAnimation::SHOW_CODE:       return kShowCodeMs;
+        case DisplayAnimation::LOCKOUT:         return kLockoutMs;
         case DisplayAnimation::NONE:            return 0;
     }
     return 0;
@@ -33,8 +28,8 @@ static bool looksLikeClockTime(const char* text) {
            isdigit(static_cast<unsigned char>(text[4]));
 }
 
-static DepartureColor departureColorForMinutes(uint8_t departure_minutes, uint8_t walk_time_minutes) {
-    static constexpr DepartureColor kColors[] = {
+static Rgb departureColorForMinutes(uint8_t departure_minutes, uint8_t walk_time_minutes) {
+    static constexpr Rgb kColors[] = {
         {5, 0, 0},
         {5, 1, 0},
         {4, 2, 0},
@@ -56,7 +51,7 @@ static void formatCode(uint8_t code, char out[3]) {
 }
 
 const char* problemSequenceText(ProblemSymbol symbol, ProblemWord word, uint8_t code,
-                                uint32_t frame, char code_text[3]) {
+                                uint32_t elapsed_ms, char code_text[3]) {
     static const char* const kQuestionWifi[] = { "WI", "FI" };
     static const char* const kQuestionSl[] = { "SL" };
     static const char* const kCrossWifi[] = { "NO", "WI", "FI" };
@@ -85,11 +80,11 @@ const char* problemSequenceText(ProblemSymbol symbol, ProblemWord word, uint8_t 
         count = 1;
     }
 
-    uint32_t position = frame % (kProblemSymbolFrames + count * kProblemWordFrames);
-    if (position < kProblemSymbolFrames) {
+    uint32_t position = elapsed_ms % (kProblemSymbolMs + count * kProblemWordMs);
+    if (position < kProblemSymbolMs) {
         return nullptr;
     }
-    return words[(position - kProblemSymbolFrames) / kProblemWordFrames];
+    return words[(position - kProblemSymbolMs) / kProblemWordMs];
 }
 
 void Display::init() {
@@ -104,121 +99,129 @@ void Display::setState(const DisplayState& state) {
         state.problem_word != state_.problem_word ||
         state.problem_code != state_.problem_code ||
         strcmp(state.setup_code, state_.setup_code) != 0) {
-        problem_frame_ = 0;
+        message_starting_ = true;
     }
     state_ = state;
 }
 
 void Display::playAnimation(DisplayAnimation animation) {
     animation_ = animation;
-    anim_frame_ = 0;
+    animation_starting_ = true;
 }
 
-void Display::update() {
-    matrix_->setBrightness(displayBrightnessValue(state_.brightness));
-    matrix_->setRotation(state_.rotate_display_180);
+void Display::update(uint32_t now_ms) {
+    Frame frame {};
+    drawFrame(frame, now_ms);
+    matrix_->show(state_.rotate_display_180 ? rotated180(frame) : frame);
+}
 
-    if (state_.hold_rows > 0) {
-        matrix_->showHoldFill(state_.hold_rows);
-    } else if (animation_ != DisplayAnimation::NONE) {
-        switch (animation_) {
-            case DisplayAnimation::BOOT:            matrix_->showBootFrame(anim_frame_); break;
-            case DisplayAnimation::DIRECTION_LEFT:  matrix_->showDirectionLeft();        break;
-            case DisplayAnimation::DIRECTION_RIGHT: matrix_->showDirectionRight();       break;
-            case DisplayAnimation::SHOW_CODE: {
-                char code_text[3];
-                formatCode(state_.problem_code, code_text);
-                uint8_t r, g, b;
-                problemColor(&r, &g, &b);
-                matrix_->showText(code_text, r, g, b);
-                break;
-            }
-            case DisplayAnimation::LOCKOUT:         matrix_->showCross();             break;
-            case DisplayAnimation::NONE:            break;
-        }
-        anim_frame_++;
-        if (anim_frame_ >= animationFrameLimit(animation_)) {
-            animation_ = DisplayAnimation::NONE;
-            anim_frame_ = 0;
-        }
-    } else {
-        renderState();
+void Display::drawFrame(Frame& frame, uint32_t now_ms) {
+    if (message_starting_) {
+        message_start_ms_ = now_ms;
+        message_starting_ = false;
+    }
+    if (animation_starting_) {
+        animation_start_ms_ = now_ms;
+        animation_starting_ = false;
+    }
+    if (animation_ != DisplayAnimation::NONE &&
+        now_ms - animation_start_ms_ >= animationMs(animation_)) {
+        animation_ = DisplayAnimation::NONE;
     }
 
-    frame_++;
-    problem_frame_++;
+    if (state_.hold_rows > 0) {
+        scene::holdFill(frame, state_.hold_rows, level());
+    } else if (animation_ != DisplayAnimation::NONE) {
+        drawAnimation(frame, now_ms - animation_start_ms_);
+    } else {
+        drawState(frame, now_ms);
+    }
 }
 
-void Display::renderState() {
+void Display::drawAnimation(Frame& frame, uint32_t elapsed_ms) const {
+    switch (animation_) {
+        case DisplayAnimation::BOOT:            scene::boot(frame, elapsed_ms, level());    break;
+        case DisplayAnimation::DIRECTION_LEFT:  scene::arrowLeft(frame, level());           break;
+        case DisplayAnimation::DIRECTION_RIGHT: scene::arrowRight(frame, level());          break;
+        case DisplayAnimation::SHOW_CODE: {
+            char code_text[3];
+            formatCode(state_.problem_code, code_text);
+            scene::text(frame, code_text, problemColor());
+            break;
+        }
+        case DisplayAnimation::LOCKOUT:         scene::cross(frame, level());               break;
+        case DisplayAnimation::NONE:            break;
+    }
+}
+
+void Display::drawState(Frame& frame, uint32_t now_ms) const {
     switch (state_.system_state) {
-        case SystemState::BOOT:           matrix_->clear();                  break;
-        case SystemState::CONNECTING:     matrix_->showConnecting(frame_);   break;
-        case SystemState::CONNECTED:      matrix_->showConnected();          break;
-        case SystemState::SETUP:          showSetup();                       break;
-        case SystemState::NO_DEPARTURES:  matrix_->showSleeping(frame_);     break;
-        case SystemState::PROBLEM:        showProblem();                     break;
-        case SystemState::RECOVERED:      matrix_->showCheck();              break;
-        case SystemState::DEPARTURES:     showDeparture();                  break;
+        case SystemState::BOOT:           break;      // dark
+        case SystemState::CONNECTING:     scene::connecting(frame, now_ms, level());        break;
+        case SystemState::CONNECTED:      scene::connected(frame, level());                 break;
+        case SystemState::SETUP:          drawSetup(frame, now_ms);                         break;
+        case SystemState::NO_DEPARTURES:  scene::sleeping(frame, now_ms, level());          break;
+        case SystemState::PROBLEM:        drawProblem(frame, now_ms - message_start_ms_);   break;
+        case SystemState::RECOVERED:      scene::check(frame, level());                     break;
+        case SystemState::DEPARTURES:     drawDeparture(frame, now_ms);                     break;
     }
 }
 
 // The setup code: white `>` marks the start, then the 4 pairs with a bar at
 // the bottom that is full at the last one. Before the code is known, the
 // setup pattern.
-void Display::showSetup() {
+void Display::drawSetup(Frame& frame, uint32_t now_ms) const {
     if (state_.setup_code[0] == '\0') {
-        matrix_->showSetup(frame_);
+        scene::setupPattern(frame, now_ms);
         return;
     }
 
-    uint32_t slot = (problem_frame_ / kSetupCodeSlotFrames) % 5;
+    uint32_t slot = ((now_ms - message_start_ms_) / kSetupCodeSlotMs) % 5;
     if (slot == 0) {
-        matrix_->showStartMarker();
+        scene::startMarker(frame, level());
         return;
     }
     char pair[3] = { state_.setup_code[(slot - 1) * 2], state_.setup_code[(slot - 1) * 2 + 1], '\0' };
-    uint8_t level = displayBrightnessValue(state_.brightness);
-    matrix_->showText(pair, level, level, level, static_cast<uint8_t>(slot * 2));
+    scene::text(frame, pair, { level(), level(), level() }, static_cast<uint8_t>(slot * 2));
+}
+
+// The colour level of everything but the departure numbers: 1 at Low, 5 at High.
+uint8_t Display::level() const {
+    return displayBrightnessValue(state_.brightness);
 }
 
 // `?` yellow, `x` and `!` red; the words take the symbol's colour.
-void Display::problemColor(uint8_t* r, uint8_t* g, uint8_t* b) const {
-    uint8_t level = displayBrightnessValue(state_.brightness);
-    *r = level;
-    *g = state_.problem_symbol == ProblemSymbol::QUESTION ? level : 0;
-    *b = 0;
+Rgb Display::problemColor() const {
+    return { level(), state_.problem_symbol == ProblemSymbol::QUESTION ? level() : uint8_t(0), 0 };
 }
 
-void Display::showProblem() {
+void Display::drawProblem(Frame& frame, uint32_t elapsed_ms) const {
     char code_text[3];
     const char* text = problemSequenceText(state_.problem_symbol, state_.problem_word,
-                                           state_.problem_code, problem_frame_, code_text);
+                                           state_.problem_code, elapsed_ms, code_text);
     if (text != nullptr) {
-        uint8_t r, g, b;
-        problemColor(&r, &g, &b);
-        matrix_->showText(text, r, g, b);
+        scene::text(frame, text, problemColor());
         return;
     }
 
     switch (state_.problem_symbol) {
-        case ProblemSymbol::QUESTION: matrix_->showQuestion(problem_frame_); break;
-        case ProblemSymbol::BANG:     matrix_->showBang(problem_frame_);     break;
+        case ProblemSymbol::QUESTION: scene::question(frame, elapsed_ms, level()); break;
+        case ProblemSymbol::BANG:     scene::bang(frame, elapsed_ms, level());     break;
         case ProblemSymbol::CROSS:
-        case ProblemSymbol::NONE:     matrix_->showCross();                  break;
+        case ProblemSymbol::NONE:     scene::cross(frame, level());                break;
     }
 }
 
-void Display::showDeparture() {
+void Display::drawDeparture(Frame& frame, uint32_t now_ms) const {
     const char* text = state_.departure_text;
-    uint8_t brightness = displayBrightnessValue(state_.brightness);
 
     if (text[0] == '\0') {
-        matrix_->showDepartureUnknown();
+        scene::departureUnknown(frame, level());
         return;
     }
 
     if (looksLikeClockTime(text)) {
-        matrix_->showDepartureClock(text, frame_, brightness, brightness, brightness);
+        scene::departureClock(frame, text, now_ms, { level(), level(), level() });
         return;
     }
 
@@ -229,7 +232,7 @@ void Display::showDeparture() {
     if (strcmp(text, "Nu") == 0 || strcmp(text, "NU") == 0) {
         minutes = 0;
     } else if (!isdigit(static_cast<unsigned char>(*text))) {
-        matrix_->showDepartureUnknown();
+        scene::departureUnknown(frame, level());
         return;
     } else {
         uint16_t parsed_minutes = 0;
@@ -244,6 +247,5 @@ void Display::showDeparture() {
         minutes = static_cast<uint8_t>(parsed_minutes);
     }
 
-    DepartureColor color = departureColorForMinutes(minutes, state_.walk_time_minutes);
-    matrix_->showDepartureMinutes(minutes, color.red, color.green, color.blue);
+    scene::departureMinutes(frame, minutes, departureColorForMinutes(minutes, state_.walk_time_minutes));
 }
