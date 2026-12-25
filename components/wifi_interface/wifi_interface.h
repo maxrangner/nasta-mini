@@ -16,7 +16,8 @@ struct LinkStatus {
     bool has_ip = false;
     int8_t rssi = 0;
     // Times the station was disconnected or an attempt failed, not counting
-    // when we left ourselves, and the reason of the last one.
+    // when we left ourselves (disconnect() or stop()), and the reason of the
+    // last one.
     uint32_t drops = 0;
     uint8_t drop_reason = 0;
 };
@@ -69,4 +70,11 @@ private:
     // Written by the event handler, read by the network task (linkStatus()).
     std::atomic<uint32_t> drops_ {0};
     std::atomic<uint8_t> drop_reason_ {0};
+    // Set by disconnect() and stop(): the "left" event that follows is our
+    // own doing. Read by the event handler.
+    std::atomic<bool> leave_asked_ {false};
+    std::atomic<uint32_t> leave_asked_tick_ {0};
+
+    void noteLeaveAsked();
+    bool takeOwnLeave();
 };

@@ -391,9 +391,12 @@ static esp_err_t handleStopsDownload(httpd_req_t* req) {
         return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
     }
     setupjobs::State* jobs = setupjobs::lock();
-    jobs->stops_requested = true;
-    jobs->stops = setupjobs::JobState::RUNNING;
-    jobs->stops_percent = 0;
+    // Asked twice: one download is enough.
+    if (jobs->stops != setupjobs::JobState::RUNNING) {
+        jobs->stops_requested = true;
+        jobs->stops = setupjobs::JobState::RUNNING;
+        jobs->stops_percent = 0;
+    }
     setupjobs::unlock();
     return sendJson(req, "200 OK", "{\"ok\":true}");
 }
@@ -846,7 +849,13 @@ void stopSetupPortal(httpd_handle_t* server) {
     }
 
     // The handlers have ended when this returns; only then do their buffers go.
-    httpd_stop(*server);
+    // If the server couldn't be told to stop it may still run: the buffers
+    // stay and the next stop tries again. Its token is gone, so it answers
+    // nothing meanwhile.
+    if (httpd_stop(*server) != ESP_OK) {
+        ESP_LOGW(TAG, "The setup portal didn't stop");
+        return;
+    }
     *server = nullptr;
     freeMemory();
     ESP_LOGI(TAG, "Setup portal stopped");

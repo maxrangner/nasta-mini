@@ -322,7 +322,9 @@ void NetworkManager::startNextSetupJob(TickType_t now) {
 void NetworkManager::startScan(TickType_t now) {
     if (wifi_interface_.startScan() != ESP_OK) {
         setupjobs::State* jobs = setupjobs::lock();
-        jobs->scan = setupjobs::JobState::FAILED;
+        if (!jobs->scan_requested) {
+            jobs->scan = setupjobs::JobState::FAILED;
+        }
         setupjobs::unlock();
         return;
     }
@@ -375,7 +377,10 @@ void NetworkManager::finishScan() {
         }
         jobs->networks[j] = entry;
     }
-    jobs->scan = records != nullptr ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
+    // The page asked again meanwhile: that request is still running.
+    if (!jobs->scan_requested) {
+        jobs->scan = records != nullptr ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
+    }
     setupjobs::unlock();
     free(records);
 }
@@ -410,7 +415,9 @@ void NetworkManager::finishWifiTest(setupjobs::WifiTest result) {
     }
     ESP_LOGI(TAG, "Wi-Fi test result: %d", static_cast<int>(result));
     setupjobs::State* jobs = setupjobs::lock();
-    jobs->test = result;
+    if (!jobs->test_requested) {    // a newer test is waiting: still running
+        jobs->test = result;
+    }
     setupjobs::unlock();
 }
 
@@ -575,7 +582,9 @@ void NetworkManager::runDeparturePreview(uint32_t site_id) {
     }
 
     setupjobs::State* jobs = setupjobs::lock();
-    jobs->preview = ok ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
+    if (!jobs->preview_requested) {     // another stop was picked meanwhile: still running
+        jobs->preview = ok ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
+    }
     jobs->preview_for_site = site_id;
     memcpy(jobs->directions, directions, sizeof(directions));
     setupjobs::unlock();

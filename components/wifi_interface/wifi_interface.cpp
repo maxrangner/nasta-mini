@@ -8,6 +8,8 @@
 
 static const char *TAG = "wifi interface";
 static constexpr uint32_t kLinkEventSendTimeoutMs = 10;
+// The "left" event comes within moments of our own disconnect or stop.
+static constexpr uint32_t kOwnLeaveMs = 2000;
 
 WifiInterface::WifiInterface(QueueHandle_t queue) 
     : network_in_queue_(queue) {
@@ -107,8 +109,25 @@ esp_err_t WifiInterface::start() {
     return esp_wifi_start();
 }
 
+// The driver reports our own leaving as a disconnect with reason ASSOC_LEAVE,
+// within moments. A router can send the same reason, so the reason alone
+// doesn't tell them apart: the one that follows our own call is ours.
+void WifiInterface::noteLeaveAsked() {
+    leave_asked_tick_.store(xTaskGetTickCount());
+    leave_asked_.store(true);
+}
+
+bool WifiInterface::takeOwnLeave() {
+    if (!leave_asked_.exchange(false)) {
+        return false;
+    }
+    uint32_t since_ms = (xTaskGetTickCount() - leave_asked_tick_.load()) * portTICK_PERIOD_MS;
+    return since_ms < kOwnLeaveMs;
+}
+
 esp_err_t WifiInterface::stop() {
     ESP_LOGI(TAG, "stop");
+    noteLeaveAsked();
     esp_err_t err = esp_wifi_stop();
     if (err != ESP_OK &&
         err != ESP_ERR_WIFI_NOT_INIT &&
@@ -126,6 +145,7 @@ esp_err_t WifiInterface::connect() {
 
 esp_err_t WifiInterface::disconnect() {
     ESP_LOGI(TAG, "disconnect");
+    noteLeaveAsked();
     return esp_wifi_disconnect();
 }
 
@@ -263,9 +283,10 @@ void WifiInterface::wifiEventCallback(void* arg,
     // gave up or was thrown out, and why.
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED && event_data != nullptr) {
         uint8_t reason = static_cast<const wifi_event_sta_disconnected_t*>(event_data)->reason;
-        // ASSOC_LEAVE is the station leaving because we told it to
-        // (esp_wifi_disconnect() or esp_wifi_stop()): not a failure.
-        if (reason != WIFI_REASON_ASSOC_LEAVE) {
+        // Leaving because we told it to (disconnect() or stop()) is not a
+        // failure. The same reason sent by the router is.
+        bool own_leave = reason == WIFI_REASON_ASSOC_LEAVE && self->takeOwnLeave();
+        if (!own_leave) {
             self->drop_reason_.store(reason);
             self->drops_.fetch_add(1);
         }

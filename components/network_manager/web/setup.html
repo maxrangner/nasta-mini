@@ -381,8 +381,10 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
     if (refreshAsked && !downloading) {
       if (status.stops === 'done') {
         setStatus('stops-refresh-status', 'The list of stops is new.', 'success');
-      } else if (status.stops === 'failed') {
+      } else if (status.stops === 'failed' && status.stops_count > 0) {
         setStatus('stops-refresh-status', 'Could not get a new list. The old one is still used.', 'error');
+      } else {
+        setStatus('stops-refresh-status', '', '');
       }
     } else {
       setStatus('stops-refresh-status', '', '');
