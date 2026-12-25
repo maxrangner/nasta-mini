@@ -436,6 +436,23 @@ void test_describeRecord_new_sl_connection(void)
     TEST_ASSERT_TRUE(strlen(tiny) < sizeof(tiny));
 }
 
+void test_describeRecord_night_mode(void)
+{
+    NightModePayload payload { 1 };
+    Record record {};
+    makeRecord(&record, RecordType::NIGHT_MODE, &payload, sizeof(payload));
+    TEST_ASSERT_EQUAL_STRING("night-mode", recordTypeName(RecordType::NIGHT_MODE));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("night mode on: the sun is down in Stockholm", text);
+
+    payload.on = 0;
+    makeRecord(&record, RecordType::NIGHT_MODE, &payload, sizeof(payload));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("night mode off", text);
+}
+
 void test_describeRecord_gzip_off(void)
 {
     GzipOffPayload payload {};

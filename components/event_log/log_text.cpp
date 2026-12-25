@@ -119,6 +119,7 @@ const char* recordTypeName(RecordType type) {
         case RecordType::GZIP_OFF: return "gzip-off";
         case RecordType::COUNTDOWN_DIFF: return "countdown-diff";
         case RecordType::COUNTDOWN_TALLY: return "countdown-tally";
+        case RecordType::NIGHT_MODE: return "night-mode";
     }
     return "unknown";
 }
@@ -402,6 +403,14 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
                          "countdown against SL, last hour: %u replies, %u compared, %u same, "
                          "%u one lower, %u one higher, %u two or more apart",
                          p.replies, p.compared, p.same, p.device_lower, p.device_higher, p.far_apart);
+            }
+            break;
+        }
+        case RecordType::NIGHT_MODE: {
+            NightModePayload p {};
+            if (readPayload(record, &p)) {
+                snprintf(out, out_len, p.on ? "night mode on: the sun is down in Stockholm"
+                                            : "night mode off");
             }
             break;
         }

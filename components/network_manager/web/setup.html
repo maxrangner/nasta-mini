@@ -199,6 +199,14 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
           </select>
           <span class="hint">Rotate 180° if the box is mounted upside-down.</span>
         </div>
+        <div class="field">
+          <label for="night_mode">Night mode</label>
+          <select id="night_mode">
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+          <span class="hint">Between sunset and sunrise the display is as dim as it can be, and the numbers are red.</span>
+        </div>
       </details>
       <button class="primary" type="button" id="save-button">Save</button>
       <p class="status" id="save-status" hidden></p>
@@ -464,7 +472,8 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
       walk_time: Math.max(0, Math.min(255, parseInt($('walk_time').value, 10) || 0)),
       brightness: $('brightness').value,
       arrow_direction: $('left-direction').value === '1' ? 'normal' : 'flipped',
-      rotate_display: $('rotate_display').value
+      rotate_display: $('rotate_display').value,
+      night_mode: $('night_mode').value
     })).then(function (reply) {
       waitingForSave = reply.id;
       poll();
@@ -491,6 +500,7 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
     $('transport').value = state.transport;
     $('brightness').value = state.brightness;
     $('rotate_display').value = state.rotate;
+    $('night_mode').value = state.night;
     $('direction').value = String(state.direction);
     $('left-direction').value = state.arrows === 'flipped' ? '2' : '1';
     if (state.site_id) {

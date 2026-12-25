@@ -163,7 +163,8 @@ static esp_err_t handleState(httpd_req_t* req) {
     snprintf(json, sizeof(json),
              "{\"token\":\"%s\",\"version\":\"%s\",\"ssid\":\"%s\",\"has_password\":%s,"
              "\"site_id\":%lu,\"transport\":\"%s\",\"direction\":%u,\"walk_time\":%u,"
-             "\"brightness\":\"%s\",\"arrows\":\"%s\",\"rotate\":\"%s\",\"failure\":%lu}",
+             "\"brightness\":\"%s\",\"arrows\":\"%s\",\"rotate\":\"%s\",\"night\":\"%s\","
+             "\"failure\":%lu}",
              s_token, firmwareVersion(), ssid,
              s_setup_settings.wifi.password[0] != '\0' ? "true" : "false",
              static_cast<unsigned long>(s_setup_settings.site.site_id),
@@ -173,6 +174,7 @@ static esp_err_t handleState(httpd_req_t* req) {
              s_setup_settings.brightness == DisplayBrightness::LOW ? "low" : "high",
              s_setup_settings.flip_direction_arrows ? "flipped" : "normal",
              s_setup_settings.rotate_display_180 ? "rotated" : "normal",
+             s_setup_settings.night_mode ? "on" : "off",
              static_cast<unsigned long>(failure));
     return sendJson(req, "200 OK", json);
 }

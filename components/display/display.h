@@ -25,6 +25,7 @@ struct DisplayState {
     ProblemWord problem_word = ProblemWord::NONE;
     uint8_t problem_code = 0;
     uint8_t hold_rows = 0;      // long-press fill, 0 = not shown
+    bool night = false;         // the night look, whatever the brightness is
     char setup_code[kSetupCodeLength + 1] = {};   // in setup: the network's code
 };
 
@@ -50,6 +51,11 @@ static constexpr uint32_t kDirectionChangeMs = kSlideMs + kArrowStaysMs + kSlide
 // How long the other short animations run.
 static constexpr uint32_t kShowCodeMs = 3000;
 static constexpr uint32_t kLockoutMs = 3000;
+
+// The night look: the dimmest the LEDs can do. Everything is drawn at LED
+// value 1, and the departure numbers in one colour, red: a single colour at
+// value 1 is the least light an LED can give.
+static constexpr uint8_t kNightLevel = 1;
 
 // The ripple on a press: four square rings from the centre, one at a time.
 static constexpr uint32_t kRippleRingMs = 50;

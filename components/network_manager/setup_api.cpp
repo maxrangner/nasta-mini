@@ -126,6 +126,7 @@ bool parseSetupForm(const char* body, DeviceSettings* out) {
     char brightness[8] = {};
     char arrows[10] = {};
     char rotate[10] = {};
+    char night[4] = {};
     char transport[16] = {};
 
     if (!formValue(body, "ssid", config.wifi.ssid, sizeof(config.wifi.ssid)) ||
@@ -134,7 +135,8 @@ bool parseSetupForm(const char* body, DeviceSettings* out) {
         !formValue(body, "walk_time", walk_time, sizeof(walk_time)) ||
         !formValue(body, "brightness", brightness, sizeof(brightness)) ||
         !formValue(body, "arrow_direction", arrows, sizeof(arrows)) ||
-        !formValue(body, "rotate_display", rotate, sizeof(rotate))) {
+        !formValue(body, "rotate_display", rotate, sizeof(rotate)) ||
+        !formValue(body, "night_mode", night, sizeof(night))) {
         return false;
     }
 
@@ -183,6 +185,14 @@ bool parseSetupForm(const char* body, DeviceSettings* out) {
         config.rotate_display_180 = false;
     } else if (strcmp(rotate, "rotated") == 0) {
         config.rotate_display_180 = true;
+    } else {
+        return false;
+    }
+
+    if (strcmp(night, "on") == 0) {
+        config.night_mode = true;
+    } else if (strcmp(night, "off") == 0) {
+        config.night_mode = false;
     } else {
         return false;
     }

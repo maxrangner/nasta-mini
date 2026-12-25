@@ -62,6 +62,7 @@ add_host_test(nasta_mini_system_manager_host_integration_tests
         ../components/system_manager/test/system_manager_host_integration_test.cpp
         ../components/common/countdown.cpp
         ../components/common/sl_time.cpp
+        ../components/common/sun_times.cpp
         ../components/event_log/boot_history.cpp
         support/event_log_stub.cpp
     INCLUDE_DIRS
@@ -161,6 +162,8 @@ add_host_test(nasta_mini_sl_data_unit_tests
         ../components/common/crc32.cpp
         ../components/common/sl_time.cpp
         ../components/common/test/sl_time_unit_test.cpp
+        ../components/common/sun_times.cpp
+        ../components/common/test/sun_times_unit_test.cpp
         ../components/common/countdown.cpp
         ../components/common/test/countdown_unit_test.cpp
         ../components/network_manager/gzip_stream.cpp

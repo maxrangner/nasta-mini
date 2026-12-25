@@ -25,6 +25,8 @@ void test_display_low_brightness_is_led_value_2(void);
 void test_display_shows_clock_for_clock_departure_text(void);
 void test_display_shows_question_for_unknown_departure_text(void);
 void test_display_shows_no_departures_for_empty_selected_direction(void);
+void test_display_night_look_is_the_dimmest_and_numbers_are_red(void);
+void test_display_night_look_never_goes_above_led_value_1(void);
 void test_display_problem_sequence_symbol_5_s_then_words_1_s_each(void);
 void test_display_problem_sequence_texts(void);
 void test_display_question_is_yellow_words(void);
@@ -63,6 +65,8 @@ int main(void)
     RUN_TEST(test_display_shows_clock_for_clock_departure_text);
     RUN_TEST(test_display_shows_question_for_unknown_departure_text);
     RUN_TEST(test_display_shows_no_departures_for_empty_selected_direction);
+    RUN_TEST(test_display_night_look_is_the_dimmest_and_numbers_are_red);
+    RUN_TEST(test_display_night_look_never_goes_above_led_value_1);
     RUN_TEST(test_display_problem_sequence_symbol_5_s_then_words_1_s_each);
     RUN_TEST(test_display_problem_sequence_texts);
     RUN_TEST(test_display_question_is_yellow_words);

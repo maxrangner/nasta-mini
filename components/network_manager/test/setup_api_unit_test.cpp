@@ -7,7 +7,7 @@ using namespace setupapi;
 
 static const char* kValidForm =
     "ssid=Home+Wi-Fi&password=p%40ss+word&site_id=9192&transport=METRO&direction=2"
-    "&walk_time=4&brightness=low&arrow_direction=flipped&rotate_display=normal";
+    "&walk_time=4&brightness=low&arrow_direction=flipped&rotate_display=normal&night_mode=on";
 
 void test_setup_api_code_and_token_format(void) {
     char code[9];
@@ -72,24 +72,29 @@ void test_setup_api_parses_the_settings_form(void) {
     TEST_ASSERT_EQUAL(DisplayBrightness::LOW, config.brightness);
     TEST_ASSERT_TRUE(config.flip_direction_arrows);
     TEST_ASSERT_FALSE(config.rotate_display_180);
+    TEST_ASSERT_TRUE(config.night_mode);
 
     // No password field: empty, which keeps the saved one (settings.h).
     TEST_ASSERT_TRUE(parseSetupForm("ssid=A&site_id=1&direction=1&walk_time=0&brightness=high"
-                                    "&arrow_direction=normal&rotate_display=rotated", &config));
+                                    "&arrow_direction=normal&rotate_display=rotated&night_mode=off", &config));
     TEST_ASSERT_EQUAL_STRING("", config.wifi.password);
     TEST_ASSERT_TRUE(config.rotate_display_180);
+    TEST_ASSERT_FALSE(config.night_mode);
 
     const char* bad_forms[] = {
-        "ssid=&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=0&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=-1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=1&direction=3&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=1&direction=1&walk_time=256&brightness=high&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=max&arrow_direction=normal&rotate_display=normal",
-        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=up&rotate_display=normal",
-        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal",
+        "ssid=&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=0&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=-1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=3&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=1&walk_time=256&brightness=high&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=max&arrow_direction=normal&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=up&rotate_display=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&night_mode=on",
+        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal",
+        "ssid=A&site_id=1&direction=1&walk_time=0&brightness=high&arrow_direction=normal&rotate_display=normal"
+        "&night_mode=dusk",
         "ssid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&site_id=1&direction=1&walk_time=0&brightness=high"
-        "&arrow_direction=normal&rotate_display=normal",
+        "&arrow_direction=normal&rotate_display=normal&night_mode=on",
     };
     for (const char* form : bad_forms) {
         TEST_ASSERT_FALSE_MESSAGE(parseSetupForm(form, &config), form);

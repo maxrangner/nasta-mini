@@ -696,6 +696,85 @@ void test_display_shows_no_departures_for_empty_selected_direction(void)
     ASSERT_GRAPHIC(kSleep1, 0, 0, 5);
 }
 
+// ---- Night ----
+
+// At night everything is at LED value 1, whatever the brightness is, and the
+// numbers are red whatever the minutes are.
+void test_display_night_look_is_the_dimmest_and_numbers_are_red(void)
+{
+    for (DisplayBrightness brightness : { DisplayBrightness::HIGH, DisplayBrightness::LOW }) {
+        for (const char* text : { "Nu", "4 min", "6 min", "9 min", "25 min" }) {
+            DisplayState state = scenarioDeparture(text, 4, brightness);
+            state.night = true;
+            showState(state);
+            uint8_t minutes = text[0] == 'N' ? 0 : static_cast<uint8_t>(atoi(text));
+            assertGraphicAt(kNumbers[minutes], { 1, 0, 0 }, __LINE__);
+        }
+
+        // The clock time too.
+        DisplayState state = scenarioDeparture("12:34", 4, brightness);
+        state.night = true;
+        showState(state);
+        bool lit = false;
+        for (const Rgb& led : shown.px) {
+            TEST_ASSERT_TRUE(led == Rgb {} || led == (Rgb { 1, 0, 0 }));
+            lit = lit || led != Rgb {};
+        }
+        TEST_ASSERT_TRUE(lit);
+
+        // Icons keep their colours.
+        state = scenarioState(SystemState::NO_DEPARTURES);
+        state.brightness = brightness;
+        state.night = true;
+        showState(state);
+        ASSERT_GRAPHIC(kSleep1, 0, 0, 1);
+
+        state = scenarioProblem(ProblemSymbol::QUESTION, ProblemWord::SL, 32);
+        state.brightness = brightness;
+        state.night = true;
+        showState(state);
+        ASSERT_GRAPHIC(kQuestion, 1, 1, 0);
+
+        state = scenarioState(SystemState::RECOVERED);
+        state.brightness = brightness;
+        state.night = true;
+        showState(state);
+        ASSERT_GRAPHIC(kCheck, 0, 1, 0);
+    }
+}
+
+// No LED value above 1 at night, on any screen with a clock behind it.
+void test_display_night_look_never_goes_above_led_value_1(void)
+{
+    DisplayState states[] = {
+        scenarioDeparture("7 min", 2, DisplayBrightness::HIGH),
+        scenarioDeparture("23:59", 2, DisplayBrightness::HIGH),
+        scenarioDeparture("", 2, DisplayBrightness::HIGH),
+        scenarioState(SystemState::NO_DEPARTURES),
+        scenarioState(SystemState::CONNECTING),
+        scenarioState(SystemState::RECOVERED),
+        scenarioProblem(ProblemSymbol::QUESTION, ProblemWord::WIFI, 12),
+        scenarioProblem(ProblemSymbol::CROSS, ProblemWord::SL, 23),
+        scenarioProblem(ProblemSymbol::BANG, ProblemWord::NONE, 41),
+    };
+    for (DisplayState state : states) {
+        newDisplay();
+        state.night = true;
+        display->setState(state);
+        display->playAnimation(DisplayAnimation::DIRECTION_LEFT);
+        for (uint32_t ms = 0; ms < 9000; ms += 20) {
+            if (ms == 3000) display->playRipple();
+            if (ms == 4000) display->playAnimation(DisplayAnimation::SHOW_CODE);
+            state.hold_rows = ms >= 8000 ? 5 : 0;
+            display->setState(state);
+            display->update(ms);
+            for (const Rgb& led : shown.px) {
+                TEST_ASSERT_TRUE(led.r <= 1 && led.g <= 1 && led.b <= 1);
+            }
+        }
+    }
+}
+
 // ---- Problems ----
 
 void test_display_problem_sequence_symbol_5_s_then_words_1_s_each(void)

@@ -4,6 +4,7 @@
 #include "settings_storage.h"
 #include "event_log.h"
 #include "problem_codes.h"
+#include "sun_times.h"
 #include <string.h>
 
 static const char *TAG = "system manager";
@@ -260,6 +261,22 @@ void SystemManager::recordTally(TickType_t now) {
 
 // Setup closed after too many wrong codes: a red `x` for 3 s, then what the
 // box did before setup. Without settings, `!` until the button is pressed.
+// Night mode: the night look while the sun is down in Stockholm. The time is
+// SL's clock, so there is no night before the first reply (and none in setup,
+// where the code has to be read).
+void SystemManager::updateNight(TickType_t now) {
+    bool night = settings_.night_mode &&
+                 network_state_.sl_time_s != 0 &&
+                 sun::isDown(slNow(now));
+    if (night == night_) {
+        return;
+    }
+    night_ = night;
+    ESP_LOGI(TAG, "Night mode %s", night ? "on" : "off");
+    eventlog::NightModePayload payload { static_cast<uint8_t>(night ? 1 : 0) };
+    eventLogRecordPayload(eventlog::RecordType::NIGHT_MODE, payload);
+}
+
 void SystemManager::handleSetupLockout() {
     ESP_LOGW(TAG, "Setup locked out");
     logSetupEnd(eventlog::SetupEndReason::LOCKOUT);
@@ -519,6 +536,7 @@ DisplayState SystemManager::buildDisplayState() const {
     display_state.problem_word = screen_.word;
     display_state.problem_code = screen_.code;
     display_state.hold_rows = hold_rows_;
+    display_state.night = night_;
     if (screen_.state == SystemState::SETUP) {
         memcpy(display_state.setup_code, network_state_.setup_code, sizeof(display_state.setup_code));
     }
@@ -569,6 +587,7 @@ void SystemManager::systemTask(void* pvParameters) {
         self->checkLeaveSetup(xTaskGetTickCount());
         self->checkSetupTimeout(xTaskGetTickCount());
         self->recordTally(xTaskGetTickCount());
+        self->updateNight(xTaskGetTickCount());
         self->updateScreen(xTaskGetTickCount());
 
         self->display_->setState(self->buildDisplayState());

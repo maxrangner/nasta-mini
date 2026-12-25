@@ -46,6 +46,7 @@ struct SystemManagerHostTestAccess {
     }
 
     static void updateScreen(SystemManager& system_manager) {
+        system_manager.updateNight(xTaskGetTickCount());
         system_manager.updateScreen(xTaskGetTickCount());
     }
 
@@ -563,6 +564,40 @@ void test_system_manager_hold_fill_grows_from_half_a_second(void)
 
     sendSystemEvent(SystemEventType::BUTTON_CANCEL);
     TEST_ASSERT_EQUAL_UINT8(0, currentDisplayState().hold_rows);
+}
+
+// The tests' SL clock starts at 23:09 UTC on 24 December; the sun comes up
+// in Stockholm at 07:45 UTC and goes down at 13:51.
+void test_system_manager_night_look_while_the_sun_is_down(void)
+{
+    // No reply yet, so no clock: the normal look.
+    TEST_ASSERT_FALSE(currentDisplayState().night);
+
+    sendNetworkState(makeReply({ 200 }));
+    TEST_ASSERT_TRUE(currentDisplayState().night);
+
+    // The night goes by on the device's own count from SL's clock.
+    advanceMs((8 * 60 + 25) * 60 * 1000);       // 07:34
+    TEST_ASSERT_TRUE(currentDisplayState().night);
+    advanceMs(20 * 60 * 1000);                  // 07:54
+    TEST_ASSERT_FALSE(currentDisplayState().night);
+
+    advanceMs(6 * 60 * 60 * 1000);              // 13:54
+    TEST_ASSERT_TRUE(currentDisplayState().night);
+
+    // Setup has the normal look: the code has to be read.
+    sendSystemEvent(SystemEventType::FORCE_SETUP);
+    TEST_ASSERT_FALSE(currentDisplayState().night);
+}
+
+void test_system_manager_no_night_look_when_night_mode_is_off(void)
+{
+    loaded_settings_stub = makeValidSettings();
+    loaded_settings_stub.night_mode = false;
+    restartSystemManager();
+
+    sendNetworkState(makeReply({ 200 }));
+    TEST_ASSERT_FALSE(currentDisplayState().night);
 }
 
 void test_system_manager_every_press_down_starts_a_ripple(void)

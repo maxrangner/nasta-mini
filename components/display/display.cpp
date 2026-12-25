@@ -239,9 +239,10 @@ void Display::drawSetup(Frame& frame, uint32_t now_ms) const {
     scene::text(frame, pair, { level(), level(), level() }, static_cast<uint8_t>(slot * 2));
 }
 
-// The colour level of everything but the departure numbers: 2 at Low, 5 at High.
+// The colour level of everything but the departure numbers: 2 at Low, 5 at
+// High, 1 at night.
 uint8_t Display::level() const {
-    return displayBrightnessValue(state_.brightness);
+    return state_.night ? kNightLevel : displayBrightnessValue(state_.brightness);
 }
 
 // `?` yellow, `x` and `!` red; the words take the symbol's colour.
@@ -274,8 +275,10 @@ void Display::drawDeparture(Frame& frame, uint32_t now_ms) const {
         return;
     }
 
+    const Rgb night_color = { kNightLevel, 0, 0 };
+
     if (looksLikeClockTime(text)) {
-        scene::departureClock(frame, text, now_ms, { level(), level(), level() });
+        scene::departureClock(frame, text, now_ms, state_.night ? night_color : Rgb { level(), level(), level() });
         return;
     }
 
@@ -301,6 +304,7 @@ void Display::drawDeparture(Frame& frame, uint32_t now_ms) const {
         minutes = static_cast<uint8_t>(parsed_minutes);
     }
 
-    scene::departureMinutes(frame, minutes,
-                            departureColorForMinutes(minutes, state_.walk_time_minutes, state_.brightness));
+    scene::departureMinutes(frame, minutes, state_.night
+        ? night_color
+        : departureColorForMinutes(minutes, state_.walk_time_minutes, state_.brightness));
 }

@@ -34,6 +34,7 @@ enum class RecordType : uint8_t {
     GZIP_OFF = 24,
     COUNTDOWN_DIFF = 25,      // the device's number and SL's text were 2 minutes or more apart
     COUNTDOWN_TALLY = 26,     // once an hour: how the device's numbers compared with SL's texts
+    NIGHT_MODE = 27,          // the display went to its night look, or back
 };
 
 static constexpr uint8_t kRecordMarker = 0xA5;
@@ -151,6 +152,10 @@ struct CountdownTallyPayload {
     uint16_t device_lower;    // the device showed one minute less than SL
     uint16_t device_higher;   // one minute more
     uint16_t far_apart;       // two minutes or more
+};
+
+struct NightModePayload {
+    uint8_t on;
 };
 
 struct GzipOffPayload {
