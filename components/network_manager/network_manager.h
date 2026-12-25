@@ -48,16 +48,20 @@ class NetworkManager {
     TickType_t phone_joined_tick_ = 0;
     static constexpr uint32_t kIdlePhoneMs_ = 30 * 1000;
 
-    // Setup page jobs (network_setup.cpp), one at a time.
-    bool scan_running_ = false;
-    TickType_t scan_started_ = 0;
-    bool test_running_ = false;
+    // The setup page's job (network_setup.cpp). One at a time: they all use
+    // the station.
+    enum class SetupJob : uint8_t {
+        NONE,
+        SCAN,
+        WIFI_TEST,
+        STOP_LIST_DOWNLOAD,     // SL's stop list arriving, collected in memory
+        STOP_LIST_WRITE,        // the collected list going to flash
+    };
+    SetupJob job_ = SetupJob::NONE;
+    TickType_t job_started_ = 0;
     bool test_ignore_disconnect_ = false;
-    TickType_t test_started_ = 0;
     bool sta_connected_ = false;        // the station has an IP (after a good Wi-Fi test)
-    bool stops_downloading_ = false;
     bool stops_packed_ = false;         // the list is arriving as gzip
-    uint32_t stops_seen_ = 0;
     stops::StopListParser stops_parser_ {};
     TickType_t last_progress_request_ = 0;
     TickType_t last_progress_sent_ = 0;
@@ -106,26 +110,36 @@ class NetworkManager {
     void sendNetworkState();
     bool buildApiUrl();
     bool ensureWifi(TickType_t now);
-    void startSetupMode();
+    void handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
+
+    // The two parts of the task. One runs at a time: start() first stops what
+    // the other left running, tick() runs every loop.
+    // Normal (network_manager.cpp): the Wi-Fi connection and the fetches.
+    void startNormal(const DeviceSettings& settings);
+    void stopNormal();
+    void tickNormal(TickType_t now);
+    // Setup (network_setup.cpp): the setup network, the page and its jobs.
+    void startSetup();
+    void stopSetup();
+    void tickSetup(TickType_t now);
+
     void makeSetupSecrets();
     void clearSetupSecrets();
-    void processSetup(TickType_t now);
     void factoryReset();
     void handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
-    void cancelSetupJobs();
-    void processSetupJobs(TickType_t now);
-    void requeue(bool scan, bool stops, bool preview, uint32_t preview_site);
-    void startScan();
+    void cancelSetupJob();
+    void runSetupJob(TickType_t now);
+    void startNextSetupJob(TickType_t now);
+    void startScan(TickType_t now);
     void finishScan();
     void startWifiTest(const WifiSettings& wifi, TickType_t now);
     void finishWifiTest(setupjobs::WifiTest result);
     void startStopListDownload();
     void continueStopListDownload();
-    void failStopListDownload(const char* why);
+    void continueStopListWrite();
+    void failStopList(const char* why);
     void runDeparturePreview(uint32_t site_id);
     void handleSaveResult(uint32_t request_id, bool ok);
-    void startNormalMode(const DeviceSettings& settings);
-    void handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now);
     void runWifiAction(policy::WifiAction action, TickType_t now);
     void publishConnection(TickType_t now);
     void processConnection(TickType_t now);

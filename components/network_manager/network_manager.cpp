@@ -86,14 +86,11 @@ void NetworkManager::checkModeRequest() {
     if (request.mode == NetworkMode::SETUP) {
         ESP_LOGI(TAG, "Request - setup mode");
         applied_settings_ = request.settings;
-        startSetupMode();
+        startSetup();
     }
     else {
         ESP_LOGI(TAG, "Request - normal mode");
-        cancelSetupJobs();
-        setupjobs::reset();
-        clearSetupSecrets();
-        startNormalMode(request.settings);
+        startNormal(request.settings);
     }
     memset(static_cast<void*>(&request), 0, sizeof(request));
 }
@@ -151,12 +148,13 @@ bool NetworkManager::ensureWifi(TickType_t now) {
     else if (mode_ == Mode::SETUP) {
         // Re-run setup start now that Wi-Fi works.
         mode_ = Mode::NONE;
-        startSetupMode();
+        startSetup();
     }
     return true;
 }
 
-void NetworkManager::startNormalMode(const DeviceSettings& settings) {
+void NetworkManager::startNormal(const DeviceSettings& settings) {
+    stopSetup();
     mode_ = Mode::NORMAL;
     applied_settings_ = settings;
 
@@ -170,8 +168,6 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
     settings_hash_ = policy::settingsHash(settings.wifi.ssid, settings.wifi.password);
     uint32_t saved_hash = 0;
     ever_connected_ = !loadStateValue(kStateKeyEverConnected, &saved_hash) || saved_hash == settings_hash_;
-
-    stopSetupPortal(&setup_server_);
 
     network_state_.departures = {};
     network_state_.has_fetched = false;
@@ -196,6 +192,20 @@ void NetworkManager::startNormalMode(const DeviceSettings& settings) {
         runWifiAction(connection_.start(nowMs(now), ever_connected_, wifi_interface_.linkStatus().associated), now);
         publishConnection(now);
     }
+}
+
+// Leaving normal mode: no connection is kept and nothing is fetched. The
+// station itself goes when the next mode sets up Wi-Fi its own way.
+void NetworkManager::stopNormal() {
+    connection_ = policy::ConnectionMachine {};
+    fetch_now_ = false;
+    api_failures_ = 0;
+    http_.close();
+}
+
+void NetworkManager::tickNormal(TickType_t now) {
+    processConnection(now);
+    fetchDepartures(now);
 }
 
 // Carries out what the connection machine asks for. A synchronous error is
@@ -309,10 +319,6 @@ void NetworkManager::handleWifiEvent(WifiLinkEvent event, uint8_t reason, TickTy
 // Runs every tick: deadlines, scheduled retries and a direct link check,
 // because events can be lost (full queue).
 void NetworkManager::processConnection(TickType_t now) {
-    if (mode_ != Mode::NORMAL || !wifi_ready_) {
-        return;
-    }
-
     LinkStatus link = wifi_interface_.linkStatus();
     bool was_up = connection_.linkUp();
     policy::WifiAction action = connection_.tick(nowMs(now), link.associated, link.has_ip);
@@ -346,10 +352,7 @@ void NetworkManager::init() {
 }
 
 void NetworkManager::fetchDepartures(TickType_t now) {
-    bool fetch_due =
-        mode_ == Mode::NORMAL &&
-        connection_.linkUp() &&
-        (fetch_now_ || reached(now, next_fetch_));
+    bool fetch_due = connection_.linkUp() && (fetch_now_ || reached(now, next_fetch_));
 
     if (!fetch_due) {
         return;
@@ -471,13 +474,13 @@ void NetworkManager::networkTask(void* pvParameters) {
 
     while(true) {
         esp_task_wdt_reset();
-        // In setup the DNS server needs quick turns; a running download
-        // (which works in time budgets) waits one tick, so the idle task
+        // In setup the DNS server needs quick turns; a stop list on its way
+        // (which works in short pieces) waits one tick, so the idle task
         // still runs and the watchdog stays fed.
         TickType_t wait_ticks = pdMS_TO_TICKS(
             self->setup_server_ != nullptr ? self->kSetupPortalPollInterval_ : self->kUpdateInterval_
         );
-        if (self->stops_downloading_) {
+        if (self->job_ == SetupJob::STOP_LIST_DOWNLOAD || self->job_ == SetupJob::STOP_LIST_WRITE) {
             wait_ticks = 1;
         }
 
@@ -510,10 +513,13 @@ void NetworkManager::networkTask(void* pvParameters) {
         self->checkModeRequest();
         pollSetupPortal();
         TickType_t now = xTaskGetTickCount();
-        self->ensureWifi(now);
-        self->processSetup(now);
-        self->processConnection(now);
-        self->fetchDepartures(now);
+        if (self->ensureWifi(now)) {
+            switch (self->mode_) {
+                case Mode::NORMAL: self->tickNormal(now); break;
+                case Mode::SETUP:  self->tickSetup(now);  break;
+                case Mode::NONE:   break;
+            }
+        }
         self->recordHealth(now);
         eventLogFlush();
     }

@@ -13,12 +13,13 @@ static constexpr size_t kSectorSize = 4096;
 
 static const esp_partition_t* s_partition = nullptr;
 static std::atomic<bool> s_writing {false};
-static uint8_t* s_stage = nullptr;      // one sector, PSRAM
-static size_t s_stage_length = 0;
-static size_t s_write_offset = 0;
+// The list being collected: the records, as they will lie in flash (PSRAM).
+static uint8_t* s_records = nullptr;
+static size_t s_capacity = 0;
+static size_t s_length = 0;
+static size_t s_written = 0;
 static uint32_t s_count = 0;
 static uint32_t s_crc = 0;
-static uint32_t s_data_length = 0;
 
 static const esp_partition_t* partition() {
     if (s_partition == nullptr) {
@@ -61,95 +62,90 @@ uint32_t storedCount() {
 
 bool begin() {
     const esp_partition_t* part = partition();
-    if (part == nullptr) {
+    if (part == nullptr || part->size <= stops::kDataOffset) {
         ESP_LOGW(TAG, "No stoplist partition");
         return false;
     }
-    if (s_stage == nullptr) {
-        s_stage = static_cast<uint8_t*>(heap_caps_malloc(kSectorSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (s_stage == nullptr) {
-            return false;
-        }
-    }
-    s_writing.store(true);
-    if (esp_partition_erase_range(part, 0, kSectorSize) != ESP_OK) {
-        abort();
+    abort();
+    s_capacity = part->size - stops::kDataOffset;
+    s_records = static_cast<uint8_t*>(heap_caps_malloc(s_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_records == nullptr) {
+        ESP_LOGW(TAG, "No memory for a new stop list");
         return false;
     }
-    s_stage_length = 0;
-    s_write_offset = stops::kDataOffset;
-    s_count = 0;
-    s_crc = 0;
-    s_data_length = 0;
-    return true;
-}
-
-static bool flushStage() {
-    const esp_partition_t* part = partition();
-    if (s_stage_length == 0) {
-        return true;
-    }
-    if (s_write_offset + kSectorSize > part->size) {
-        ESP_LOGW(TAG, "Stop list doesn't fit");
-        return false;
-    }
-    if (esp_partition_erase_range(part, s_write_offset, kSectorSize) != ESP_OK ||
-        esp_partition_write(part, s_write_offset, s_stage, s_stage_length) != ESP_OK) {
-        return false;
-    }
-    s_write_offset += kSectorSize;
-    s_stage_length = 0;
     return true;
 }
 
 bool append(const stops::Stop& stop) {
-    if (!s_writing.load() || s_stage == nullptr) {
+    if (s_records == nullptr || s_writing.load()) {
         return false;
     }
-    uint8_t record[stops::kMaxRecordSize];
-    size_t size = stops::encodeRecord(stop, record, sizeof(record));
+    size_t size = stops::encodeRecord(stop, s_records + s_length, s_capacity - s_length);
     if (size == 0) {
+        ESP_LOGW(TAG, "Stop list doesn't fit");
         return false;
     }
-    s_crc = stops::crc32(s_crc, record, size);
-    s_data_length += size;
+    s_crc = stops::crc32(s_crc, s_records + s_length, size);
+    s_length += size;
     s_count++;
+    return true;
+}
 
-    // Records run on across sector borders.
-    size_t copied = 0;
-    while (copied < size) {
-        size_t room = kSectorSize - s_stage_length;
-        size_t piece = size - copied < room ? size - copied : room;
-        memcpy(s_stage + s_stage_length, record + copied, piece);
-        s_stage_length += piece;
-        copied += piece;
-        if (s_stage_length == kSectorSize && !flushStage()) {
-            return false;
-        }
+uint32_t collectedCount() {
+    return s_count;
+}
+
+bool startWrite() {
+    if (s_records == nullptr || s_count == 0) {
+        return false;
+    }
+    // From here there is no stored list until the last step.
+    s_writing.store(true);
+    s_written = 0;
+    if (esp_partition_erase_range(partition(), 0, kSectorSize) != ESP_OK) {
+        abort();
+        return false;
     }
     return true;
 }
 
-bool finish(uint32_t* count) {
-    if (!s_writing.load() || s_count == 0 || !flushStage()) {
-        abort();
-        return false;
+WriteStep writeNext(uint32_t* count) {
+    if (!s_writing.load() || s_records == nullptr) {
+        return WriteStep::FAILED;
     }
-    stops::ListHeader header = stops::makeHeader(s_count, s_data_length, s_crc);
-    bool ok = esp_partition_write(partition(), 0, &header, sizeof(header)) == ESP_OK;
+    const esp_partition_t* part = partition();
+
+    if (s_written < s_length) {
+        size_t offset = stops::kDataOffset + s_written;
+        size_t piece = s_length - s_written < kSectorSize ? s_length - s_written : kSectorSize;
+        if (esp_partition_erase_range(part, offset, kSectorSize) != ESP_OK ||
+            esp_partition_write(part, offset, s_records + s_written, piece) != ESP_OK) {
+            abort();
+            return WriteStep::FAILED;
+        }
+        s_written += piece;
+        return WriteStep::MORE;
+    }
+
+    stops::ListHeader header = stops::makeHeader(s_count, s_length, s_crc);
+    bool ok = esp_partition_write(part, 0, &header, sizeof(header)) == ESP_OK;
     if (count != nullptr) {
         *count = ok ? s_count : 0;
     }
     ESP_LOGI(TAG, "Stored %lu stops (%lu bytes)", static_cast<unsigned long>(s_count),
-             static_cast<unsigned long>(s_data_length));
-    abort();    // frees the stage and ends writing
-    return ok;
+             static_cast<unsigned long>(s_length));
+    abort();    // frees the memory and ends writing
+    return ok ? WriteStep::DONE : WriteStep::FAILED;
 }
 
 void abort() {
-    heap_caps_free(s_stage);
-    s_stage = nullptr;
-    s_stage_length = 0;
+    heap_caps_free(s_records);
+    s_records = nullptr;
+    s_capacity = 0;
+    s_length = 0;
+    s_written = 0;
+    s_count = 0;
+    s_crc = 0;
     s_writing.store(false);
 }
 

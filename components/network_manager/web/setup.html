@@ -121,6 +121,11 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
         <input id="stop-query" placeholder="For example Slussen" autocomplete="off">
         <ul class="list" id="stop-results" hidden></ul>
       </div>
+      <div class="field" id="stops-refresh-field" hidden>
+        <button class="secondary" type="button" id="stops-refresh">Refresh stop list</button>
+        <span class="hint" id="stops-refresh-hint">Gets SL's current list, for a stop that is new or renamed.</span>
+        <p class="status" id="stops-refresh-status" hidden></p>
+      </div>
       <p class="status success" id="stop-chosen" hidden></p>
       <div class="field">
         <details id="site-manual">
@@ -243,6 +248,7 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
   var saved = {};
   var status = {};
   var wifiOk = false;
+  var refreshAsked = false;
   var chosenSite = 0;
   var previewSite = 0;
   var waitingForSave = 0;
@@ -365,6 +371,22 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
     $('stops-status').textContent = failed ? 'Could not get the list of stops.' : 'Getting SL\'s list of stops…';
     show('stops-retry', failed && wifiOk);
     show('stop-search', status.stops_count > 0);
+
+    // A newer list: the one in the box is used until the new one is all there.
+    show('stops-refresh-field', status.stops_count > 0);
+    $('stops-refresh').disabled = !wifiOk || downloading;
+    $('stops-refresh-hint').textContent = wifiOk
+      ? 'Gets SL\'s current list, for a stop that is new or renamed.'
+      : 'Gets SL\'s current list. Test Wi-Fi in step 1 first.';
+    if (refreshAsked && !downloading) {
+      if (status.stops === 'done') {
+        setStatus('stops-refresh-status', 'The list of stops is new.', 'success');
+      } else if (status.stops === 'failed') {
+        setStatus('stops-refresh-status', 'Could not get a new list. The old one is still used.', 'error');
+      }
+    } else {
+      setStatus('stops-refresh-status', '', '');
+    }
   }
   function search() {
     var query = $('stop-query').value.trim();
@@ -541,6 +563,10 @@ textarea { width: 100%; height: 160px; margin-top: 10px; font-family: monospace;
       .catch(function () { showError('The test could not start. Try again.'); });
   });
   $('skip-test').addEventListener('click', function () { showStopStep(); showLaterSteps(); });
+  $('stops-refresh').addEventListener('click', function () {
+    refreshAsked = true;
+    request('POST', '/api/stops/download', '').then(function () { status.stops = 'running'; render(); poll(); });
+  });
   $('stops-retry').addEventListener('click', function () {
     request('POST', '/api/stops/download', '').then(function () { status.stops = 'running'; render(); poll(); });
   });

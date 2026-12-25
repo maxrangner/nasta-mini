@@ -51,9 +51,25 @@ static PortalContext s_context = {};
 static char s_token[setupapi::kTokenLength + 1] = {};
 static std::atomic<TickType_t> s_last_request_tick {0};
 static uint32_t s_next_save_id = 1;
-// One request at a time (the web server has one task), so handlers share these.
-static char s_json[6144];
-static size_t s_json_length = 0;
+// The handlers' buffers. One request at a time (the web server has one task),
+// so they share them. They exist only while the portal is open.
+struct PortalMemory {
+    char json[6144];
+    size_t json_length;
+    char state_json[640];
+    char body[kMaxFormBody];
+    setupjobs::State status;
+    stops::SearchResult results[12];
+};
+static PortalMemory* s_memory = nullptr;
+
+static void freeMemory() {
+    if (s_memory != nullptr) {
+        memset(static_cast<void*>(s_memory), 0, sizeof(*s_memory));     // a form body can hold a password
+        heap_caps_free(s_memory);
+        s_memory = nullptr;
+    }
+}
 
 TickType_t setupPortalLastRequestTick() {
     return s_last_request_tick.load();
@@ -159,8 +175,8 @@ static esp_err_t handleState(httpd_req_t* req) {
     uint32_t failure = 0;
     loadStateValue(kStateKeySetupFailure, &failure);
 
-    static char json[640];
-    snprintf(json, sizeof(json),
+    char* json = s_memory->state_json;
+    snprintf(json, sizeof(s_memory->state_json),
              "{\"token\":\"%s\",\"version\":\"%s\",\"ssid\":\"%s\",\"has_password\":%s,"
              "\"site_id\":%lu,\"transport\":\"%s\",\"direction\":%u,\"walk_time\":%u,"
              "\"brightness\":\"%s\",\"arrows\":\"%s\",\"rotate\":\"%s\",\"night\":\"%s\","
@@ -185,11 +201,11 @@ static esp_err_t handleSave(httpd_req_t* req) {
         return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
     }
 
-    static char body[kMaxFormBody];
+    char* body = s_memory->body;
     SystemEvent event {};
-    bool ok = readBody(req, body, sizeof(body)) &&
+    bool ok = readBody(req, body, sizeof(s_memory->body)) &&
               setupapi::parseSetupForm(body, &event.setup_config);
-    memset(body, 0, sizeof(body));
+    memset(body, 0, sizeof(s_memory->body));
     if (!ok) {
         return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
     }
@@ -240,23 +256,23 @@ static esp_err_t handleReset(httpd_req_t* req) {
 
 
 static void jsonStart() {
-    s_json_length = 0;
-    s_json[0] = '\0';
+    s_memory->json_length = 0;
+    s_memory->json[0] = '\0';
 }
 
 static void jsonAdd(const char* format, ...) __attribute__((format(printf, 1, 2)));
 static void jsonAdd(const char* format, ...) {
-    if (s_json_length >= sizeof(s_json)) {
+    if (s_memory->json_length >= sizeof(s_memory->json)) {
         return;
     }
     va_list args;
     va_start(args, format);
-    int written = vsnprintf(s_json + s_json_length, sizeof(s_json) - s_json_length, format, args);
+    int written = vsnprintf(s_memory->json + s_memory->json_length, sizeof(s_memory->json) - s_memory->json_length, format, args);
     va_end(args);
     if (written > 0) {
-        s_json_length += static_cast<size_t>(written);
-        if (s_json_length >= sizeof(s_json)) {
-            s_json_length = sizeof(s_json) - 1;
+        s_memory->json_length += static_cast<size_t>(written);
+        if (s_memory->json_length >= sizeof(s_memory->json)) {
+            s_memory->json_length = sizeof(s_memory->json) - 1;
         }
     }
 }
@@ -297,7 +313,7 @@ static esp_err_t handleStatus(httpd_req_t* req) {
         return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
     }
 
-    static setupjobs::State state;
+    setupjobs::State& state = s_memory->status;
     state = *setupjobs::lock();
     setupjobs::unlock();
 
@@ -321,7 +337,7 @@ static esp_err_t handleStatus(httpd_req_t* req) {
         jsonAdd("}");
     }
     jsonAdd("],\"save_id\":%lu,\"save\":\"%s\"}", static_cast<unsigned long>(state.save_id), jobName(state.save));
-    return sendJson(req, "200 OK", s_json);
+    return sendJson(req, "200 OK", s_memory->json);
 }
 
 static esp_err_t handleScan(httpd_req_t* req) {
@@ -344,15 +360,15 @@ static esp_err_t handleTest(httpd_req_t* req) {
         return sendJson(req, "403 Forbidden", "{\"error\":\"forbidden\"}");
     }
 
-    static char body[kMaxFormBody];
+    char* body = s_memory->body;
     WifiSettings wifi {};
-    bool ok = readBody(req, body, sizeof(body)) &&
+    bool ok = readBody(req, body, sizeof(s_memory->body)) &&
               setupapi::formValue(body, "ssid", wifi.ssid, sizeof(wifi.ssid)) &&
               wifi.ssid[0] != '\0';
     if (ok && !setupapi::formValue(body, "password", wifi.password, sizeof(wifi.password))) {
         wifi.password[0] = '\0';
     }
-    memset(body, 0, sizeof(body));
+    memset(body, 0, sizeof(s_memory->body));
     if (!ok) {
         return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
     }
@@ -395,7 +411,7 @@ static esp_err_t handleStopSearch(httpd_req_t* req) {
         return sendJson(req, "400 Bad Request", "{\"error\":\"invalid\"}");
     }
 
-    static stops::SearchResult results[12];
+    stops::SearchResult* results = s_memory->results;
     size_t count = stopstore::search(query, results, 12);
     jsonStart();
     jsonAdd("{\"stops\":[");
@@ -407,7 +423,7 @@ static esp_err_t handleStopSearch(httpd_req_t* req) {
         jsonAdd("}");
     }
     jsonAdd("]}");
-    return sendJson(req, "200 OK", s_json);
+    return sendJson(req, "200 OK", s_memory->json);
 }
 
 static esp_err_t handlePreview(httpd_req_t* req) {
@@ -752,6 +768,16 @@ bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, cons
     s_context.token = nullptr;
     s_last_request_tick.store(0);
 
+    freeMemory();
+    s_memory = static_cast<PortalMemory*>(heap_caps_calloc(1, sizeof(PortalMemory), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_memory == nullptr) {
+        s_memory = static_cast<PortalMemory*>(heap_caps_calloc(1, sizeof(PortalMemory), MALLOC_CAP_DEFAULT));
+    }
+    if (s_memory == nullptr) {
+        ESP_LOGW(TAG, "No memory for the setup portal");
+        return false;
+    }
+
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = kMaxUriHandlers;
     config.max_open_sockets = kMaxWebSockets;
@@ -762,6 +788,7 @@ bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, cons
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "httpd_start failed: %s", esp_err_to_name(err));
         *server = nullptr;
+        freeMemory();
         return false;
     }
 
@@ -800,6 +827,7 @@ bool startSetupPortal(httpd_handle_t* server, const PortalContext& context, cons
     if (!registered || !startDnsServer()) {
         httpd_stop(*server);
         *server = nullptr;
+        freeMemory();
         return false;
     }
 
@@ -813,11 +841,14 @@ void stopSetupPortal(httpd_handle_t* server) {
 
     stopDnsServer();
     if (server == nullptr || *server == nullptr) {
+        freeMemory();
         return;
     }
 
+    // The handlers have ended when this returns; only then do their buffers go.
     httpd_stop(*server);
     *server = nullptr;
+    freeMemory();
     ESP_LOGI(TAG, "Setup portal stopped");
 }
 

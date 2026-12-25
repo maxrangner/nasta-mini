@@ -18,6 +18,7 @@
 #include "setup_portal.h"
 #include "stop_store.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char* TAG = "network setup";
@@ -26,28 +27,26 @@ static constexpr uint32_t kWifiTestTimeoutMs = 20 * 1000;
 static constexpr uint32_t kScanTimeoutMs = 15 * 1000;
 static constexpr uint32_t kProgressPingMs = 30 * 1000;
 static constexpr int64_t kDownloadBudgetUs = 50 * 1000;   // per loop, DNS is served in between
+// SL's list has about 6,500 stops; the size isn't known in advance. A new
+// list with far fewer is not SL's whole list, and doesn't replace the old one.
+static constexpr uint32_t kExpectedStops = 6600;
+static constexpr uint32_t kMinStops = 3000;
 static constexpr const char* kStopListUrl = "https://transport.integration.sl.se/v1/sites?expand=false";
 
 static uint32_t elapsedMs(TickType_t now, TickType_t since) {
     return static_cast<uint32_t>(now - since) * portTICK_PERIOD_MS;
 }
 
-void NetworkManager::startSetupMode() {
+void NetworkManager::startSetup() {
     // Already running. After SETUP_ERROR a new button press tries again.
     if (mode_ == Mode::SETUP && network_state_.mode != NetworkMode::SETUP_ERROR) {
         // The request still gets its answer (the same setup network and code).
         sendNetworkState();
         return;
     }
+    stopNormal();
+    stopSetup();
     mode_ = Mode::SETUP;
-
-    connection_ = policy::ConnectionMachine {};
-    fetch_now_ = false;
-    api_failures_ = 0;
-    http_.close();
-    stopSetupPortal(&setup_server_);
-    cancelSetupJobs();
-    setupjobs::reset();
 
     network_state_.departures = {};
     setProblem(0);
@@ -62,7 +61,6 @@ void NetworkManager::startSetupMode() {
     esp_err_t err = wifi_interface_.stop();
     makeSetupSecrets();
     wifi_interface_.resetWrongCodes();
-    phone_joined_ = false;
 
     // The setup network plus a station, so the page can scan and test Wi-Fi.
     if (err == ESP_OK) err = wifi_interface_.setApStaMode();
@@ -112,18 +110,31 @@ void NetworkManager::clearSetupSecrets() {
     memset(setup_token_, 0, sizeof(setup_token_));
 }
 
-// Stops what's running; outstanding requests are dropped (cancel, lockout,
-// timeout, reset).
-void NetworkManager::cancelSetupJobs() {
-    if (stops_downloading_) {
-        stops_downloading_ = false;
+// Leaving setup (saved, cancelled, timed out, locked, reset): the page, its
+// job and what it asked for, and the code are gone. The setup network itself
+// goes when Wi-Fi is next stopped or started another way.
+void NetworkManager::stopSetup() {
+    stopSetupPortal(&setup_server_);
+    cancelSetupJob();
+    setupjobs::reset();
+    clearSetupSecrets();
+    phone_joined_ = false;
+}
+
+// Stops the job that runs. A stop list that is being written is written to
+// the end first (a few seconds): stopping there would leave no list at all.
+void NetworkManager::cancelSetupJob() {
+    if (job_ == SetupJob::STOP_LIST_DOWNLOAD) {
         http_.end(false);
         stopstore::abort();
     }
-    test_running_ = false;
+    while (job_ == SetupJob::STOP_LIST_WRITE) {
+        esp_task_wdt_reset();
+        continueStopListWrite();
+    }
+    job_ = SetupJob::NONE;
     test_ignore_disconnect_ = false;
     sta_connected_ = false;
-    scan_running_ = false;
 }
 
 void NetworkManager::handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, TickType_t now) {
@@ -152,7 +163,7 @@ void NetworkManager::handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, T
 
         case WifiLinkEvent::LINK_CONNECTED_STA:
             sta_connected_ = true;
-            if (test_running_) {
+            if (job_ == SetupJob::WIFI_TEST) {
                 finishWifiTest(setupjobs::WifiTest::CONNECTED);
             }
             break;
@@ -163,7 +174,7 @@ void NetworkManager::handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, T
                 test_ignore_disconnect_ = false;
                 break;
             }
-            if (test_running_) {
+            if (job_ == SetupJob::WIFI_TEST) {
                 switch (policy::wifiTestOutcome(reason)) {
                     case policy::WifiTestOutcome::WRONG_PASSWORD:
                         finishWifiTest(setupjobs::WifiTest::WRONG_PASSWORD);
@@ -183,26 +194,18 @@ void NetworkManager::handleSetupWifiEvent(WifiLinkEvent event, uint8_t reason, T
             break;
 
         default:
-            // LINK_AP_LOCKOUT: processSetup() reads the counter itself.
+            // LINK_AP_LOCKOUT: tickSetup() reads the counter itself.
             break;
     }
 }
 
 // Runs every loop in setup: the lockout (counted in the Wi-Fi event handler),
 // phones that never open the page, and the page's jobs.
-void NetworkManager::processSetup(TickType_t now) {
-    if (mode_ != Mode::SETUP || !wifi_ready_) {
-        return;
-    }
-
+void NetworkManager::tickSetup(TickType_t now) {
     if (wifi_interface_.wrongCodeCount() >= kMaxWrongSetupCodes) {
         ESP_LOGW(TAG, "Setup closed after %u wrong codes", kMaxWrongSetupCodes);
-        stopSetupPortal(&setup_server_);
-        cancelSetupJobs();
-        setupjobs::reset();
+        stopSetup();
         wifi_interface_.stop();
-        clearSetupSecrets();
-        phone_joined_ = false;
         mode_ = Mode::NONE;   // a new button press starts a new setup
         setMode(NetworkMode::SETUP_LOCKED);
         sendNetworkState();
@@ -229,106 +232,108 @@ void NetworkManager::processSetup(TickType_t now) {
         xQueueSend(system_in_queue_, &event, 0);
     }
 
-    processSetupJobs(now);
+    runSetupJob(now);
 }
 
-// One job at a time (scan, test and download all use the station).
-void NetworkManager::processSetupJobs(TickType_t now) {
-    if (stops_downloading_) {
-        continueStopListDownload();
-        return;
-    }
+// The job that runs, or the next one the page asked for.
+void NetworkManager::runSetupJob(TickType_t now) {
+    switch (job_) {
+        case SetupJob::STOP_LIST_DOWNLOAD:
+            continueStopListDownload();
+            return;
 
-    if (test_running_) {
-        if (elapsedMs(now, test_started_) >= kWifiTestTimeoutMs) {
-            // No ignore flag here: the driver may send no event at all, and
-            // once the test has ended a late disconnect changes nothing.
-            wifi_interface_.disconnect();
-            finishWifiTest(setupjobs::WifiTest::NO_ANSWER);
-        }
-        return;
+        case SetupJob::STOP_LIST_WRITE:
+            continueStopListWrite();
+            return;
+
+        case SetupJob::WIFI_TEST:
+            if (elapsedMs(now, job_started_) >= kWifiTestTimeoutMs) {
+                // No ignore flag here: the driver may send no event at all, and
+                // once the test has ended a late disconnect changes nothing.
+                wifi_interface_.disconnect();
+                finishWifiTest(setupjobs::WifiTest::NO_ANSWER);
+            }
+            return;
+
+        case SetupJob::SCAN:
+            // The scan-done event can be lost: read what the driver has.
+            if (elapsedMs(now, job_started_) >= kScanTimeoutMs) {
+                ESP_LOGW(TAG, "No scan-done event, reading the results anyway");
+                finishScan();
+            }
+            return;
+
+        case SetupJob::NONE:
+            startNextSetupJob(now);
+            return;
     }
-    if (scan_running_) {
-        // The scan-done event can be lost: read what the driver has.
-        if (elapsedMs(now, scan_started_) >= kScanTimeoutMs) {
-            ESP_LOGW(TAG, "No scan-done event, reading the results anyway");
-            finishScan();
-        }
-        return;
-    }
+}
+
+// Takes one request from the page; the others wait their turn. A Wi-Fi test
+// goes first: the stop list and the preview need its connection.
+void NetworkManager::startNextSetupJob(TickType_t now) {
+    enum class Request : uint8_t { NONE, TEST, SCAN, STOPS, PREVIEW };
+    Request request = Request::NONE;
+    WifiSettings test_wifi {};
+    uint32_t preview_site = 0;
 
     setupjobs::State* jobs = setupjobs::lock();
-    bool scan = jobs->scan_requested;
-    bool test = jobs->test_requested;
-    bool stops = jobs->stops_requested;
-    bool preview = jobs->preview_requested;
-    WifiSettings test_wifi = jobs->test_wifi;
-    uint32_t preview_site = jobs->preview_site_id;
-    jobs->scan_requested = false;
-    jobs->test_requested = false;
-    jobs->stops_requested = false;
-    jobs->preview_requested = false;
-    memset(&jobs->test_wifi, 0, sizeof(jobs->test_wifi));
-    if (scan) jobs->scan = setupjobs::JobState::RUNNING;
-    if (test) jobs->test = setupjobs::WifiTest::RUNNING;
-    if (stops) { jobs->stops = setupjobs::JobState::RUNNING; jobs->stops_percent = 0; }
-    if (preview) jobs->preview = setupjobs::JobState::RUNNING;
+    if (jobs->test_requested) {
+        request = Request::TEST;
+        jobs->test_requested = false;
+        jobs->test = setupjobs::WifiTest::RUNNING;
+        test_wifi = jobs->test_wifi;
+        memset(&jobs->test_wifi, 0, sizeof(jobs->test_wifi));
+    }
+    else if (jobs->scan_requested) {
+        request = Request::SCAN;
+        jobs->scan_requested = false;
+        jobs->scan = setupjobs::JobState::RUNNING;
+    }
+    else if (jobs->stops_requested) {
+        request = Request::STOPS;
+        jobs->stops_requested = false;
+        jobs->stops = setupjobs::JobState::RUNNING;
+        jobs->stops_percent = 0;
+    }
+    else if (jobs->preview_requested) {
+        request = Request::PREVIEW;
+        jobs->preview_requested = false;
+        jobs->preview = setupjobs::JobState::RUNNING;
+        preview_site = jobs->preview_site_id;
+    }
     setupjobs::unlock();
 
-    // Requests that came together run one after the other; the rest wait
-    // in their RUNNING state for the next loop.
-    if (test) {
-        startWifiTest(test_wifi, now);
-        memset(&test_wifi, 0, sizeof(test_wifi));
-        requeue(scan, stops, preview, preview_site);
-        return;
+    switch (request) {
+        case Request::TEST:    startWifiTest(test_wifi, now);          break;
+        case Request::SCAN:    startScan(now);                         break;
+        case Request::STOPS:   startStopListDownload();                break;
+        case Request::PREVIEW: runDeparturePreview(preview_site);      break;
+        case Request::NONE:    break;
     }
     memset(&test_wifi, 0, sizeof(test_wifi));
-    if (scan) {
-        startScan();
-        requeue(false, stops, preview, preview_site);
-        return;
-    }
-    if (stops) {
-        startStopListDownload();
-        requeue(false, false, preview, preview_site);
-        return;
-    }
-    if (preview) {
-        runDeparturePreview(preview_site);
-    }
 }
 
-void NetworkManager::requeue(bool scan, bool stops, bool preview, uint32_t preview_site) {
-    if (!scan && !stops && !preview) {
-        return;
-    }
-    setupjobs::State* jobs = setupjobs::lock();
-    jobs->scan_requested |= scan;
-    jobs->stops_requested |= stops;
-    if (preview && !jobs->preview_requested) {
-        jobs->preview_requested = true;
-        jobs->preview_site_id = preview_site;
-    }
-    setupjobs::unlock();
-}
-
-void NetworkManager::startScan() {
+void NetworkManager::startScan(TickType_t now) {
     if (wifi_interface_.startScan() != ESP_OK) {
         setupjobs::State* jobs = setupjobs::lock();
         jobs->scan = setupjobs::JobState::FAILED;
         setupjobs::unlock();
         return;
     }
-    scan_running_ = true;
-    scan_started_ = xTaskGetTickCount();
+    job_ = SetupJob::SCAN;
+    job_started_ = now;
 }
 
 // Nearby networks for the page: one entry per name (the strongest), best first.
 void NetworkManager::finishScan() {
-    scan_running_ = false;
-    static wifi_ap_record_t records[32];
-    uint16_t count = wifi_interface_.scanRecords(records, 32);
+    if (job_ == SetupJob::SCAN) {
+        job_ = SetupJob::NONE;
+    }
+    // The driver's list, held only while it is read.
+    static constexpr uint16_t kMaxRecords = 32;
+    auto* records = static_cast<wifi_ap_record_t*>(calloc(kMaxRecords, sizeof(wifi_ap_record_t)));
+    uint16_t count = records != nullptr ? wifi_interface_.scanRecords(records, kMaxRecords) : 0;
 
     setupjobs::State* jobs = setupjobs::lock();
     jobs->network_count = 0;
@@ -365,8 +370,9 @@ void NetworkManager::finishScan() {
         }
         jobs->networks[j] = entry;
     }
-    jobs->scan = setupjobs::JobState::DONE;
+    jobs->scan = records != nullptr ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
     setupjobs::unlock();
+    free(records);
 }
 
 // Tries the Wi-Fi details while the page stays open. Kept in RAM only
@@ -389,12 +395,14 @@ void NetworkManager::startWifiTest(const WifiSettings& wifi, TickType_t now) {
         finishWifiTest(setupjobs::WifiTest::NO_ANSWER);
         return;
     }
-    test_running_ = true;
-    test_started_ = now;
+    job_ = SetupJob::WIFI_TEST;
+    job_started_ = now;
 }
 
 void NetworkManager::finishWifiTest(setupjobs::WifiTest result) {
-    test_running_ = false;
+    if (job_ == SetupJob::WIFI_TEST) {
+        job_ = SetupJob::NONE;
+    }
     ESP_LOGI(TAG, "Wi-Fi test result: %d", static_cast<int>(result));
     setupjobs::State* jobs = setupjobs::lock();
     jobs->test = result;
@@ -402,8 +410,7 @@ void NetworkManager::finishWifiTest(setupjobs::WifiTest result) {
 }
 
 bool NetworkManager::storeStop(const stops::Stop& stop, void* context) {
-    auto* self = static_cast<NetworkManager*>(context);
-    self->stops_seen_++;
+    (void)context;
     return stopstore::append(stop);
 }
 
@@ -412,35 +419,27 @@ bool NetworkManager::feedStopParser(const uint8_t* data, size_t length, void* co
     return self->stops_parser_.feed(reinterpret_cast<const char*>(data), length, storeStop, self);
 }
 
-void NetworkManager::failStopListDownload(const char* why) {
-    ESP_LOGW(TAG, "Stop list download failed: %s", why);
-    if (stops_downloading_) {
-        stops_downloading_ = false;
+// The stored list is as it was, unless the write had begun.
+void NetworkManager::failStopList(const char* why) {
+    ESP_LOGW(TAG, "Getting the stop list failed: %s", why);
+    if (job_ == SetupJob::STOP_LIST_DOWNLOAD) {
         http_.end(false);
     }
+    job_ = SetupJob::NONE;
     stopstore::abort();
+    uint32_t stored = stopstore::storedCount();
     setupjobs::State* jobs = setupjobs::lock();
     jobs->stops = setupjobs::JobState::FAILED;
-    jobs->stops_count = 0;
+    jobs->stops_count = stored;
     setupjobs::unlock();
 }
 
-// SL's full stop list, streamed into flash (never held in RAM).
+// SL's full stop list: the first one, or a newer one when the page asks for a
+// refresh. It is collected in memory as it arrives (never as SL's JSON, only
+// the small records), and written to flash once all of it is there.
 void NetworkManager::startStopListDownload() {
-    // A download first erases the stored list, so only fetch when there is
-    // none (the page only offers it then, but a second tab could ask).
-    uint32_t stored = stopstore::storedCount();
-    if (stored > 0) {
-        setupjobs::State* jobs = setupjobs::lock();
-        jobs->stops = setupjobs::JobState::DONE;
-        jobs->stops_percent = 100;
-        jobs->stops_count = stored;
-        setupjobs::unlock();
-        return;
-    }
-
     if (!sta_connected_) {
-        failStopListDownload("no internet (test Wi-Fi first)");
+        failStopList("no internet (test Wi-Fi first)");
         return;
     }
 
@@ -448,25 +447,22 @@ void NetworkManager::startStopListDownload() {
     bool begun = http_.begin(kStopListUrl, ask_gzip);
     recordNewConnection();
     if (!begun) {
-        failStopListDownload("connect or HTTP status");
+        failStopList("connect or HTTP status");
         return;
     }
     stops_packed_ = http_.replyIsGzip();
     if (stops_packed_ && !ask_gzip) {
         http_.end(false);
-        failStopListDownload("compressed without asking");
+        failStopList("compressed without asking");
         return;
     }
 
-    // Erasing the old list can take a few seconds.
-    esp_task_wdt_reset();
     if (!stopstore::begin()) {
         http_.end(false);
-        failStopListDownload("flash");
+        failStopList("no memory");
         return;
     }
-    stops_downloading_ = true;
-    stops_seen_ = 0;
+    job_ = SetupJob::STOP_LIST_DOWNLOAD;
     stops_parser_.reset();
     if (stops_packed_) {
         gzip_.begin(&inflater_, feedStopParser, this);
@@ -475,30 +471,34 @@ void NetworkManager::startStopListDownload() {
 }
 
 void NetworkManager::continueStopListDownload() {
-    // SL's list has about 6,500 stops; the size isn't known in advance.
-    static constexpr uint32_t kExpectedStops = 6600;
     const int64_t deadline = esp_timer_get_time() + kDownloadBudgetUs;
 
     while (esp_timer_get_time() < deadline) {
         int read = http_.read(read_buffer_, sizeof(read_buffer_));
         if (read < 0) {
-            failStopListDownload("read");
+            failStopList("read");
             return;
         }
         if (read == 0) {
-            stops_downloading_ = false;
             http_.end(true);
+            job_ = SetupJob::NONE;      // the download is over, whatever comes of it
             if (stops_packed_ && !gzip_.finish()) {
                 turnGzipOff(eventlog::GzipOffReason::CHECK_FAILED, http_.received());
-                failStopListDownload("compressed data didn't check out");
+                failStopList("compressed data didn't check out");
                 return;
             }
-            uint32_t count = 0;
-            bool ok = stopstore::finish(&count);
+            // All of it arrived. Only now does the stored list go.
+            if (stopstore::collectedCount() < kMinStops) {
+                failStopList("too few stops to be SL's list");
+                return;
+            }
+            if (!stopstore::startWrite()) {
+                failStopList("flash");
+                return;
+            }
+            job_ = SetupJob::STOP_LIST_WRITE;
             setupjobs::State* jobs = setupjobs::lock();
-            jobs->stops = ok ? setupjobs::JobState::DONE : setupjobs::JobState::FAILED;
-            jobs->stops_percent = 100;
-            jobs->stops_count = count;
+            jobs->stops_percent = 95;
             setupjobs::unlock();
             return;
         }
@@ -510,15 +510,38 @@ void NetworkManager::continueStopListDownload() {
             if (stops_packed_ && gzip_.outputAccepted()) {
                 turnGzipOff(eventlog::GzipOffReason::UNPACK_FAILED, http_.received());
             }
-            failStopListDownload("bad data");
+            failStopList("bad data");
             return;
         }
     }
 
-    uint32_t percent = stops_seen_ * 99 / kExpectedStops;
+    uint32_t percent = stopstore::collectedCount() * 90 / kExpectedStops;
     setupjobs::State* jobs = setupjobs::lock();
-    jobs->stops_percent = static_cast<uint8_t>(percent > 99 ? 99 : percent);
+    jobs->stops_percent = static_cast<uint8_t>(percent > 90 ? 90 : percent);
     setupjobs::unlock();
+}
+
+// One flash sector each loop, so the page and DNS are served in between.
+void NetworkManager::continueStopListWrite() {
+    uint32_t count = 0;
+    switch (stopstore::writeNext(&count)) {
+        case stopstore::WriteStep::MORE:
+            return;
+
+        case stopstore::WriteStep::DONE: {
+            job_ = SetupJob::NONE;
+            setupjobs::State* jobs = setupjobs::lock();
+            jobs->stops = setupjobs::JobState::DONE;
+            jobs->stops_percent = 100;
+            jobs->stops_count = count;
+            setupjobs::unlock();
+            return;
+        }
+
+        case stopstore::WriteStep::FAILED:
+            failStopList("flash");
+            return;
+    }
 }
 
 // "Direction 1: towards X": the next departure each way at the chosen stop,
@@ -565,11 +588,9 @@ void NetworkManager::handleSaveResult(uint32_t request_id, bool ok) {
 // task, so nothing writes the log while it's erased.
 void NetworkManager::factoryReset() {
     ESP_LOGW(TAG, "Factory reset");
-    stopSetupPortal(&setup_server_);
-    cancelSetupJobs();
+    stopSetup();
     http_.close();
     wifi_interface_.stop();
-    clearSetupSecrets();
 
     // Erasing the whole log takes a while and the device restarts right after.
     esp_task_wdt_delete(nullptr);
