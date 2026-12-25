@@ -544,14 +544,21 @@ void SystemManager::systemTask(void* pvParameters) {
     // A hung loop restarts the device (task watchdog, 30 s, sdkconfig).
     esp_task_wdt_add(nullptr);
     self->startRuntime();
-    TickType_t next_update = xTaskGetTickCount();
+    TickType_t next_frame = xTaskGetTickCount();
 
     while(true) {
         esp_task_wdt_reset();
-        SystemEvent system_event {};
 
-        while (xQueueReceive(self->system_in_queue_, &system_event, 0) == pdTRUE) {
-            self->handleSystemEvent(system_event);
+        // Sleep until the next frame is due. An event (a button press, the
+        // setup page) wakes the loop at once, so the display reacts to it
+        // without waiting for the frame.
+        TickType_t now = xTaskGetTickCount();
+        TickType_t wait = static_cast<int32_t>(next_frame - now) > 0 ? next_frame - now : 0;
+        SystemEvent system_event {};
+        if (xQueueReceive(self->system_in_queue_, &system_event, wait) == pdTRUE) {
+            do {
+                self->handleSystemEvent(system_event);
+            } while (xQueueReceive(self->system_in_queue_, &system_event, 0) == pdTRUE);
         }
 
         self->readNetworkState();
@@ -564,6 +571,6 @@ void SystemManager::systemTask(void* pvParameters) {
 
         self->display_->setState(self->buildDisplayState());
         self->display_->update(ticksToMs(xTaskGetTickCount()));
-        vTaskDelayUntil(&next_update, pdMS_TO_TICKS(self->kUpdateInterval_));
+        next_frame = xTaskGetTickCount() + pdMS_TO_TICKS(self->kFrameMs_);
     }
 }

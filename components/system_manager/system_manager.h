@@ -17,7 +17,7 @@ class SystemManager {
     static constexpr uint16_t kButtonShortPressMaxMs_ = 500;
     static constexpr uint16_t kButtonLongPressMs_ = 3000;
     static constexpr BaseType_t kTaskCore_ = 0;
-    static constexpr uint32_t kUpdateInterval_ = 100;
+    static constexpr uint32_t kFrameMs_ = 20;       // the display is drawn this often
     static constexpr uint32_t kSetupTimeoutMs_ = 10 * 60 * 1000;
     static constexpr uint32_t kLeaveSetupDelayMs_ = 2000;   // after saving, so the page can confirm
 
