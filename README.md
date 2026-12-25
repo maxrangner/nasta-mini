@@ -40,10 +40,10 @@ On first boot, or after holding the button, the box opens its own Wi-Fi network 
 The page walks you through it:
 
 - **Wi-Fi**: pick your network from the list, type the password, and test it. The page tells you if the password is wrong or the network can't be found, before anything is saved.
-- **Stop**: search for your stop by name. The first time, the box downloads SL's list of stops (a few seconds).
+- **Stop**: search for your stop by name. The first time, the box downloads SL's list of stops (a few seconds). **Refresh stop list** gets a new one later, if a new stop is missing.
 - **Direction**: the box looks up the next departures, so you choose by destination ("towards Slussen") instead of "direction 1".
 - **Walk time**: how many minutes it takes you to get to the stop. The page shows the colours you'll see.
-- **Advanced**: transport filter (any, metro, train, bus, tram), brightness and rotation. Brightness and rotation show on the box right away.
+- **Advanced**: transport filter (any, metro, train, bus, tram), brightness, rotation and night mode. Brightness and rotation show on the box right away.
 
 Setup networks use WPA3, so your phone needs to support it (most phones from 2019 on do). After three wrong codes the setup network closes; hold the button again to get a new code.
 
@@ -62,14 +62,16 @@ The matrix talks to you in colour and the occasional symbol. Here's the full voc
 | ![](https://placehold.co/14x14/33bb55/33bb55.png) | Green "OK" | Connected, waiting for the first data |
 | ![](https://placehold.co/14x14/ff0000/ff0000.png)![](https://placehold.co/14x14/ff3300/ff3300.png)![](https://placehold.co/14x14/ff8800/ff8800.png)![](https://placehold.co/14x14/aacc00/aacc00.png)![](https://placehold.co/14x14/00cc44/00cc44.png)![](https://placehold.co/14x14/dddddd/dddddd.png) | Colour ramp | Departure in N minutes. Colour reflects urgency |
 | ![](https://placehold.co/14x14/0066ff/0066ff.png) | Blue Z z | No departures right now. Nothing is wrong |
-| ![](https://placehold.co/14x14/ffcc00/ffcc00.png) | Yellow `?`, then `WI` `FI` or `SL` | A problem for the last 30 s to 10 min. It usually fixes itself |
+| ![](https://placehold.co/14x14/ffcc00/ffcc00.png) | Yellow `?`, then `WI` `FI` or `SL` | A problem for the last 1 to 10 minutes. It usually fixes itself |
 | ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `x`, then `NO` `WI` `FI` or `NO` `SL` | Down for over 10 minutes |
 | ![](https://placehold.co/14x14/ff2200/ff2200.png) | Red `!` that hops | Open setup; the setup page says why |
 | ![](https://placehold.co/14x14/33bb55/33bb55.png) | Green check | A problem just cleared |
 | ![](https://placehold.co/14x14/dddddd/dddddd.png) | White `>` and digit pairs | Setup mode: the setup code |
 | ![](https://placehold.co/14x14/888888/888888.png) | Pulsing white | Setup mode, starting up |
 
-`WI FI` means the box can't reach your Wi-Fi; `SL` means it has Wi-Fi but no departure data (internet or SL). A departure number is only shown while the data is fresh (under 30 seconds old), so a number on the display is never a guess.
+`WI FI` means the box can't reach your Wi-Fi; `SL` means it has Wi-Fi but no departure data (internet or SL). The box counts the minutes down itself, from the exact departure time SL sends. A number is only shown while it has heard from SL within the last minute.
+
+**Night mode** (on from the start, can be turned off in setup): between sunset and sunrise in Stockholm the display is as dim as it can be, and the numbers are red.
 
 ### Error codes
 
@@ -102,7 +104,7 @@ The electronics lives inside a two-part 3D printed case. Print files are in [har
 
 ## API
 
-Departures come from the [SL Transport API](https://www.trafiklab.se/sv/api/our-apis/sl/transport/), polled every 10 seconds. Only departures with state `EXPECTED` make the cut.
+Departures come from the [SL Transport API](https://www.trafiklab.se/sv/api/our-apis/sl/transport/), polled every 20 seconds. Between replies the box counts down from SL's departure times.
 
 This product is based on information retrieved from [Trafiklab.se](https://www.trafiklab.se/).
 
@@ -118,7 +120,7 @@ idf.py build
 idf.py -p <PORT> flash monitor
 ```
 
-Updating a box from 1.0.0: flash over USB as above. The settings are kept. Don't run `erase-flash`, which wipes them.
+Updating a box from an older version: flash over USB as above. The settings are kept. Don't run `erase-flash`, which wipes them.
 
 Host tests (no board needed):
 
