@@ -677,22 +677,13 @@ void test_system_manager_no_night_look_when_night_mode_is_off(void)
     TEST_ASSERT_FALSE(currentDisplayState().night);
 }
 
-void test_system_manager_every_press_down_starts_a_ripple(void)
+// The ripple is off for now (kRippleOnPress_).
+void test_system_manager_a_press_plays_no_ripple(void)
 {
-    TEST_ASSERT_EQUAL_UINT32(0, ripple_count);
-
     sendSystemEvent(SystemEventType::BUTTON_DOWN);
-    TEST_ASSERT_EQUAL_UINT32(1, ripple_count);
-
-    // Letting go adds nothing.
     sendSystemEvent(SystemEventType::SHORT_PRESS);
-    TEST_ASSERT_EQUAL_UINT32(1, ripple_count);
-
-    // Also in setup, where a press may do nothing else.
-    sendSystemEvent(SystemEventType::FORCE_SETUP);
-    sendSystemEvent(SystemEventType::BUTTON_DOWN);
-    sendSystemEvent(SystemEventType::BUTTON_CANCEL);
-    TEST_ASSERT_EQUAL_UINT32(2, ripple_count);
+    TEST_ASSERT_EQUAL_UINT32(0, ripple_count);
+    TEST_ASSERT_EQUAL(DisplayAnimation::DIRECTION_RIGHT, last_animation);
 }
 
 void test_system_manager_mode_request_gets_through_a_full_command_queue(void)
