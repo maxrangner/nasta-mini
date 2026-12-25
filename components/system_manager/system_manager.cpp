@@ -525,6 +525,8 @@ void SystemManager::updateScreen(TickType_t now) {
                                                                  : mode_start_tick_));
     in.consecutive_ok = network_state_.consecutive_ok;
     in.has_departure = hasSelectedDeparture();
+    in.empty_replies = network_state_.empty_replies;
+    in.empty_age_ms = longTicksToMs(now - network_state_.last_empty_tick);
     in.repeated_crashes = repeated_crashes_;
     in.local_problem_code = local_problem_code_;
     setScreen(screen_machine_.update(in, now_ms));

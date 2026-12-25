@@ -17,9 +17,13 @@ static constexpr uint32_t kGoneAfterS = 30;
 static constexpr uint32_t kHoldLaterS = 20;
 // From 30 minutes away the clock time is shown instead of minutes.
 static constexpr int32_t kClockFromS = 30 * 60;
-// Just started, nothing to compare with: this many empty replies in a row
-// before an empty list is believed, asked for this far apart.
-static constexpr uint8_t kEmptyRepliesAtStart = 3;
+// SL sometimes sends an empty list between two full ones. This many empty
+// replies, with no full one between them, are believed: just after start at
+// once, with a known train still to come when the last good reply is this old
+// (the train was cancelled, or taken off SL's list early).
+static constexpr uint8_t kEmptyRepliesBelieved = 3;
+static constexpr uint32_t kEmptyBelievedAfterS = 60;
+// Just after start an empty reply is asked again after this long.
 static constexpr uint32_t kEmptyRetryMs = 5 * 1000;
 
 // --- what to show -----------------------------------------------------------
@@ -52,15 +56,15 @@ void holdSmallDelays(const Departures& shown, Departures* latest);
 bool isEmpty(const Departures& departures);
 
 // An empty list. Z z means the last train has left, it is never an error:
-//  - FAILED: a known train hasn't left yet, so the reply is wrong and counts
-//    as a failed fetch;
+//  - FAILED: a known train hasn't left yet, so the reply is probably wrong
+//    and counts as a failed fetch, until enough of them have come (above);
 //  - ASK_AGAIN: nothing is known yet (just started), ask again soon;
 //  - ACCEPT: there really are no departures.
 enum class EmptyReply : uint8_t { ACCEPT, FAILED, ASK_AGAIN };
 
 // known, known_reply_s: the last accepted list and when it arrived.
 // has_fetched: a list has been accepted since the mode started.
-// empties_before: empty replies in a row before this one.
+// empties_before: empty replies since that list (or since the start).
 EmptyReply judgeEmptyReply(const Departures& known, uint32_t known_reply_s, bool has_fetched,
                            uint8_t empties_before, uint32_t now_s);
 

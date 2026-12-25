@@ -1,8 +1,12 @@
 #include "screen_policy.h"
 
+#include "countdown.h"
 #include "problem_codes.h"
 
 namespace screen {
+
+// The network side believes empty replies at the moment the number runs out.
+static_assert(countdown::kEmptyBelievedAfterS * 1000 == kFreshDataMs, "one limit for both");
 
 bool operator==(const Screen& a, const Screen& b) {
     return a.state == b.state && a.symbol == b.symbol && a.word == b.word && a.code == b.code;
@@ -55,9 +59,18 @@ Screen decide(const Inputs& in) {
         return problemScreen(ProblemSymbol::CROSS, ProblemWord::CODE, in.problem_code);
     }
 
-    if (in.data_age_ms < kFreshDataMs) {
+    // The number has run out, but SL does answer: only empty lists since then,
+    // and enough of them. There are no trains; that's Z z, not a problem.
+    uint32_t data_age_ms = in.data_age_ms;
+    bool has_departure = in.has_departure;
+    if (in.has_fetched && data_age_ms >= kFreshDataMs && in.empty_replies >= countdown::kEmptyRepliesBelieved) {
+        data_age_ms = in.empty_age_ms;
+        has_departure = false;
+    }
+
+    if (data_age_ms < kFreshDataMs) {
         if (in.has_fetched) {
-            return stateScreen(in.has_departure ? SystemState::DEPARTURES : SystemState::NO_DEPARTURES);
+            return stateScreen(has_departure ? SystemState::DEPARTURES : SystemState::NO_DEPARTURES);
         }
         // No data yet since start: spinner, or the "connected" mark while
         // the first fetch runs (as before).
@@ -68,7 +81,7 @@ Screen decide(const Inputs& in) {
     bool wifi = area == policy::ProblemArea::WIFI ||
                 (area == policy::ProblemArea::NONE && !in.link_up);
     ProblemWord word = wifi ? ProblemWord::WIFI : ProblemWord::SL;
-    ProblemSymbol symbol = in.data_age_ms >= kDownMs ? ProblemSymbol::CROSS : ProblemSymbol::QUESTION;
+    ProblemSymbol symbol = data_age_ms >= kDownMs ? ProblemSymbol::CROSS : ProblemSymbol::QUESTION;
     return problemScreen(symbol, word, in.problem_code);
 }
 

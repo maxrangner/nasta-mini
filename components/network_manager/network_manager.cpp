@@ -173,7 +173,6 @@ void NetworkManager::startNormal(const DeviceSettings& settings) {
 
     fetch_now_ = false;
     api_failures_ = 0;
-    empty_replies_ = 0;
     stop_rejections_ = 0;
 
     // "Ever connected" is a hash of the Wi-Fi settings. No value at all is an
@@ -187,6 +186,7 @@ void NetworkManager::startNormal(const DeviceSettings& settings) {
     network_state_.last_fetch_ok_tick = 0;
     network_state_.sl_time_s = 0;
     network_state_.consecutive_ok = 0;
+    network_state_.empty_replies = 0;
     setProblem(0);
 
     if (!buildApiUrl()) {
@@ -371,19 +371,31 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     bool fetch_ok = apiFetch(api_url_, &departure_parser_);
 
     // An empty list isn't always true (SL sometimes sends one between two
-    // full ones), and Z z must only show when the last train has left.
+    // full ones), and Z z must only show when there are no trains to come.
     if (fetch_ok && countdown::isEmpty(departure_parser_.result())) {
+        uint8_t& empties = network_state_.empty_replies;
         switch (countdown::judgeEmptyReply(network_state_.departures, network_state_.sl_time_s,
-                                           network_state_.has_fetched, empty_replies_, reply_time_s_)) {
+                                           network_state_.has_fetched, empties, reply_time_s_)) {
             case countdown::EmptyReply::ASK_AGAIN:
-                empty_replies_++;
-                ESP_LOGI(TAG, "Empty list just after start (%u), asking again", empty_replies_);
+                empties++;
+                ESP_LOGI(TAG, "Empty list just after start (%u), asking again", empties);
                 next_fetch_ = xTaskGetTickCount() + pdMS_TO_TICKS(countdown::kEmptyRetryMs);
                 return;
             case countdown::EmptyReply::FAILED:
+                // The display needs the count too: it goes to Z z by itself
+                // when the last good reply gets too old (screen_policy.cpp).
+                if (empties < 0xFF) {
+                    empties++;
+                }
+                network_state_.last_empty_tick = reply_tick_;
                 fetch_ok = failFetch(eventlog::FetchError::EMPTY_LIST, 200, ESP_OK, http_.received());
                 break;
             case countdown::EmptyReply::ACCEPT:
+                // The empty ones before it were right after all: they count
+                // as good replies, so a `?` clears now.
+                if (network_state_.has_fetched && empties + 1 >= countdown::kEmptyRepliesBelieved) {
+                    network_state_.consecutive_ok = empties;
+                }
                 break;
         }
     }
@@ -400,7 +412,7 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         network_state_.has_fetched = true;
         network_state_.last_fetch_ok_tick = reply_tick_;
         network_state_.sl_time_s = reply_time_s_;
-        empty_replies_ = 0;
+        network_state_.empty_replies = 0;
         if (network_state_.consecutive_ok < 0xFF) {
             network_state_.consecutive_ok++;
         }

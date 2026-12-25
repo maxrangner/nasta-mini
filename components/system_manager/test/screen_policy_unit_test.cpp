@@ -44,6 +44,37 @@ void test_screen_number_goes_after_60_s_and_question_becomes_cross_at_10_min(voi
     assertProblem(decide(in), ProblemSymbol::CROSS, ProblemWord::SL);
 }
 
+void test_screen_only_empty_replies_for_a_minute_is_z_not_a_problem(void) {
+    Inputs in = freshDepartures();
+    in.problem_code = 33;
+    in.consecutive_ok = 0;
+    in.empty_replies = 3;
+    in.empty_age_ms = 5000;
+    ScreenMachine machine;
+
+    // The number counts on for the whole minute, then Z z, never `?`.
+    in.data_age_ms = kFreshDataMs - 1;
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, machine.update(in, 1000).state);
+    in.data_age_ms = kFreshDataMs;
+    TEST_ASSERT_EQUAL(SystemState::NO_DEPARTURES, machine.update(in, 1020).state);
+
+    // Then nothing more from SL: the usual limits, from the last empty reply.
+    in.data_age_ms = 200000;
+    in.empty_age_ms = kFreshDataMs;
+    assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::SL);
+    in.data_age_ms = kDownMs + 60000;
+    in.empty_age_ms = kDownMs - 1;
+    assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::SL);
+    in.empty_age_ms = kDownMs;
+    assertProblem(decide(in), ProblemSymbol::CROSS, ProblemWord::SL);
+
+    // Too few empty replies: `?` as for any problem.
+    in.empty_replies = 2;
+    in.empty_age_ms = 5000;
+    in.data_age_ms = kFreshDataMs;
+    assertProblem(decide(in), ProblemSymbol::QUESTION, ProblemWord::SL);
+}
+
 void test_screen_wifi_problem_names_wifi_not_sl(void) {
     Inputs in = freshDepartures();
     in.link_up = false;

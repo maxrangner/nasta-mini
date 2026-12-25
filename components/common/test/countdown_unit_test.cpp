@@ -168,7 +168,7 @@ void test_countdown_empty_reply_with_a_train_still_to_come_is_a_failed_fetch(voi
     // The train hasn't left: the empty list is wrong.
     TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 0, kNow + 20));
     TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(other_direction, kNow, true, 0, kNow + 20));
-    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 5, kNow + 229));
+    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 1, kNow + 229));
     // The last known train has left: now it is Z z.
     TEST_ASSERT_EQUAL(EmptyReply::ACCEPT, judgeEmptyReply(known, kNow, true, 0, kNow + 230));
 
@@ -180,6 +180,19 @@ void test_countdown_empty_reply_with_a_train_still_to_come_is_a_failed_fetch(voi
     // Already Z z: empty stays right.
     Departures none {};
     TEST_ASSERT_EQUAL(EmptyReply::ACCEPT, judgeEmptyReply(none, kNow, true, 0, kNow + 20));
+}
+
+// The only train was cancelled: believed after a minute and three replies.
+void test_countdown_empty_replies_are_believed_after_a_minute(void) {
+    Departures known = list({ train(19, 1, kNow + 1500) });
+    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 2, kNow + 59));
+    TEST_ASSERT_EQUAL(EmptyReply::ACCEPT, judgeEmptyReply(known, kNow, true, 2, kNow + 60));
+    TEST_ASSERT_EQUAL(EmptyReply::ACCEPT, judgeEmptyReply(known, kNow, true, 0xFF, kNow + 300));
+    // Too few of them, however long it took.
+    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 0, kNow + 300));
+    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 1, kNow + 300));
+    // SL's clock a second behind the last reply's.
+    TEST_ASSERT_EQUAL(EmptyReply::FAILED, judgeEmptyReply(known, kNow, true, 2, kNow - 1));
 }
 
 void test_countdown_empty_replies_just_after_start_need_three_in_a_row(void) {

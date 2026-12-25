@@ -77,7 +77,6 @@ class NetworkManager {
     bool fetch_now_ = false;
     TickType_t next_fetch_ = 0;
     uint8_t api_failures_ = 0;
-    uint8_t empty_replies_ = 0;         // empty lists in a row since start, none accepted yet
     TickType_t reply_tick_ = 0;         // when the last reply's headers arrived
     uint32_t reply_time_s_ = 0;         // SL's clock then (Unix seconds, UTC)
     uint8_t stop_rejections_ = 0;

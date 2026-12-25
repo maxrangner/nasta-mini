@@ -21,6 +21,7 @@ void test_system_manager_nu_then_the_next_train_when_the_fetch_fails(void);
 void test_system_manager_nu_stays_while_sl_lists_the_train(void);
 void test_system_manager_number_does_not_step_up_for_a_small_delay(void);
 void test_system_manager_empty_direction_shows_z_only_from_a_reply(void);
+void test_system_manager_cancelled_last_train_gives_z_after_a_minute(void);
 void test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures(void);
 void test_system_manager_enters_departures_state_when_network_has_departures(void);
 void test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off(void);
@@ -64,6 +65,7 @@ int main(void)
     RUN_TEST(test_system_manager_nu_stays_while_sl_lists_the_train);
     RUN_TEST(test_system_manager_number_does_not_step_up_for_a_small_delay);
     RUN_TEST(test_system_manager_empty_direction_shows_z_only_from_a_reply);
+    RUN_TEST(test_system_manager_cancelled_last_train_gives_z_after_a_minute);
     RUN_TEST(test_system_manager_enters_no_departures_state_when_network_is_ready_with_empty_departures);
     RUN_TEST(test_system_manager_enters_departures_state_when_network_has_departures);
     RUN_TEST(test_system_manager_uses_default_arrow_mapping_when_flip_setting_is_off);

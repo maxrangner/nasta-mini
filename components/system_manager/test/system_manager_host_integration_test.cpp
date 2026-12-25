@@ -1059,6 +1059,38 @@ void test_system_manager_number_does_not_step_up_for_a_small_delay(void)
     TEST_ASSERT_EQUAL_STRING("3 min", currentDisplayState().departure_text);
 }
 
+// The only train, 25 min away, is cancelled: SL's list is empty from then on.
+void test_system_manager_cancelled_last_train_gives_z_after_a_minute(void)
+{
+    SystemManagerHostTestAccess::startRuntime(*system_manager);
+    NetworkState network_state = makeReply({ 25 * 60 + 30 });
+    sendNetworkState(network_state);
+
+    // The network side counts the empty replies 20, 25, 35 and 55 s later.
+    network_state.consecutive_ok = 0;
+    network_state.problem_code = 33;
+    const uint32_t waits_ms[] = { 20000, 5000, 10000, 20000 };
+    for (uint32_t wait_ms : waits_ms) {
+        advanceMs(wait_ms);
+        network_state.empty_replies++;
+        network_state.last_empty_tick = fake_tick;
+        sendNetworkState(network_state);
+        TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
+    }
+    TEST_ASSERT_EQUAL_STRING("24 min", currentDisplayState().departure_text);
+
+    advanceMs(4980);
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
+    advanceMs(20);
+    TEST_ASSERT_EQUAL(SystemState::NO_DEPARTURES, currentDisplayState().system_state);
+
+    // Trains again: the number is back at once.
+    advanceMs(20000);
+    sendNetworkState(makeReply({ 5 * 60 + 30 }));
+    TEST_ASSERT_EQUAL(SystemState::DEPARTURES, currentDisplayState().system_state);
+    TEST_ASSERT_EQUAL_STRING("5 min", currentDisplayState().departure_text);
+}
+
 void test_system_manager_empty_direction_shows_z_only_from_a_reply(void)
 {
     // One train, then the fetch fails: it stays "Nu", it never turns into Z z.

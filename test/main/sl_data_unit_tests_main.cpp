@@ -32,6 +32,7 @@ void test_countdown_holds_only_the_same_run(void);
 void test_countdown_nu_stays_while_sl_lists_the_train(void);
 void test_countdown_fetch_failing_nu_for_30_s_then_the_next_train(void);
 void test_countdown_empty_reply_with_a_train_still_to_come_is_a_failed_fetch(void);
+void test_countdown_empty_replies_are_believed_after_a_minute(void);
 void test_countdown_empty_replies_just_after_start_need_three_in_a_row(void);
 void test_countdown_difference_from_sls_text(void);
 void test_countdown_matches_sls_text_in_the_real_replies(void);
@@ -88,6 +89,7 @@ int main(void)
     RUN_TEST(test_countdown_nu_stays_while_sl_lists_the_train);
     RUN_TEST(test_countdown_fetch_failing_nu_for_30_s_then_the_next_train);
     RUN_TEST(test_countdown_empty_reply_with_a_train_still_to_come_is_a_failed_fetch);
+    RUN_TEST(test_countdown_empty_replies_are_believed_after_a_minute);
     RUN_TEST(test_countdown_empty_replies_just_after_start_need_three_in_a_row);
     RUN_TEST(test_countdown_difference_from_sls_text);
     RUN_TEST(test_countdown_matches_sls_text_in_the_real_replies);

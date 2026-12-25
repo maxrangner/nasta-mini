@@ -109,6 +109,8 @@ struct NetworkState {
     uint32_t last_fetch_ok_tick = 0;    // xTaskGetTickCount() when the last good reply arrived
     uint32_t sl_time_s = 0;             // SL's clock at that moment (Unix seconds, UTC)
     uint8_t consecutive_ok = 0;         // good fetches in a row (saturates)
+    uint8_t empty_replies = 0;          // empty lists since the last good reply, not believed yet (saturates)
+    uint32_t last_empty_tick = 0;       // xTaskGetTickCount() when the last of those arrived
     Departures departures {};
     char setup_code[kSetupCodeLength + 1] = {};   // setup: the code to show. RAM only, never logged
 };

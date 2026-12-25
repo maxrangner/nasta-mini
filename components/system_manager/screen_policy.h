@@ -21,6 +21,8 @@ struct Inputs {
     uint32_t data_age_ms = 0;       // since the last good fetch, or since normal mode started
     uint8_t consecutive_ok = 0;
     bool has_departure = false;     // the selected direction has a departure
+    uint8_t empty_replies = 0;      // empty lists from SL since the last good reply
+    uint32_t empty_age_ms = 0;      // since the last of those
     bool repeated_crashes = false;  // `!` 53
     uint8_t local_problem_code = 0; // a SystemManager failure, e.g. 52 when saving failed
 };

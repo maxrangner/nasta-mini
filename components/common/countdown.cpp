@@ -77,7 +77,12 @@ bool isEmpty(const Departures& departures) {
 
 EmptyReply judgeEmptyReply(const Departures& known, uint32_t known_reply_s, bool has_fetched,
                            uint8_t empties_before, uint32_t now_s) {
+    bool enough = empties_before + 1 >= kEmptyRepliesBelieved;
     if (has_fetched) {
+        int64_t age_s = static_cast<int64_t>(now_s) - static_cast<int64_t>(known_reply_s);
+        if (enough && age_s >= static_cast<int64_t>(kEmptyBelievedAfterS)) {
+            return EmptyReply::ACCEPT;
+        }
         for (uint8_t d = 0; d < kMaxDepartureDirections; d++) {
             for (uint8_t i = 0; i < known.directions[d].count; i++) {
                 if (!hasLeft(known.directions[d].departures[i], known_reply_s, now_s)) {
@@ -87,7 +92,7 @@ EmptyReply judgeEmptyReply(const Departures& known, uint32_t known_reply_s, bool
         }
         return EmptyReply::ACCEPT;
     }
-    return empties_before + 1 >= kEmptyRepliesAtStart ? EmptyReply::ACCEPT : EmptyReply::ASK_AGAIN;
+    return enough ? EmptyReply::ACCEPT : EmptyReply::ASK_AGAIN;
 }
 
 static bool isDigit(char c) {
