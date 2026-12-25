@@ -4,7 +4,7 @@
 #include "frame.h"
 
 // What the display can show. Each scene fills the whole frame, from the time
-// in ms where it moves and the colour level (the LED value: 1 at Low, 5 at
+// in ms where it moves and the colour level (the LED value: 2 at Low, 5 at
 // High). No hardware here, so every scene can be tested on a PC.
 namespace scene {
 

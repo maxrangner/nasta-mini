@@ -28,20 +28,35 @@ static bool looksLikeClockTime(const char* text) {
            isdigit(static_cast<unsigned char>(text[4]));
 }
 
-static Rgb departureColorForMinutes(uint8_t departure_minutes, uint8_t walk_time_minutes) {
-    static constexpr Rgb kColors[] = {
-        {5, 0, 0},
-        {5, 1, 0},
-        {4, 2, 0},
-        {1, 5, 0},
-        {0, 5, 0},
-        {5, 5, 5},
-    };
-    if (departure_minutes <= walk_time_minutes) return kColors[0];
+// A departure number's colour, by the minutes to spare after the walk to the
+// stop: red when it can't be made, then orange, yellow, lime, green, and
+// white from five minutes. One table for each brightness, in LED values.
+static constexpr uint8_t kDepartureColorCount = 6;
+static constexpr Rgb kDepartureColorsHigh[kDepartureColorCount] = {
+    {5, 0, 0},
+    {5, 1, 0},
+    {4, 2, 0},
+    {1, 5, 0},
+    {0, 5, 0},
+    {5, 5, 5},
+};
+static constexpr Rgb kDepartureColorsLow[kDepartureColorCount] = {
+    {2, 0, 0},
+    {2, 1, 0},
+    {2, 2, 0},
+    {1, 2, 0},
+    {0, 2, 0},
+    {2, 2, 2},
+};
+static_assert(kDisplayBrightnessHighValue == 5 && kDisplayBrightnessLowValue == 2,
+              "the departure colours are written for these two levels");
+
+static Rgb departureColorForMinutes(uint8_t departure_minutes, uint8_t walk_time_minutes,
+                                    DisplayBrightness brightness) {
+    const Rgb* colors = brightness == DisplayBrightness::LOW ? kDepartureColorsLow : kDepartureColorsHigh;
+    if (departure_minutes <= walk_time_minutes) return colors[0];
     uint8_t offset = departure_minutes - walk_time_minutes;
-    if (offset >= sizeof(kColors) / sizeof(kColors[0]))
-        return kColors[(sizeof(kColors) / sizeof(kColors[0])) - 1];
-    return kColors[offset];
+    return colors[offset < kDepartureColorCount ? offset : kDepartureColorCount - 1];
 }
 
 static void formatCode(uint8_t code, char out[3]) {
@@ -224,7 +239,7 @@ void Display::drawSetup(Frame& frame, uint32_t now_ms) const {
     scene::text(frame, pair, { level(), level(), level() }, static_cast<uint8_t>(slot * 2));
 }
 
-// The colour level of everything but the departure numbers: 1 at Low, 5 at High.
+// The colour level of everything but the departure numbers: 2 at Low, 5 at High.
 uint8_t Display::level() const {
     return displayBrightnessValue(state_.brightness);
 }
@@ -286,5 +301,6 @@ void Display::drawDeparture(Frame& frame, uint32_t now_ms) const {
         minutes = static_cast<uint8_t>(parsed_minutes);
     }
 
-    scene::departureMinutes(frame, minutes, departureColorForMinutes(minutes, state_.walk_time_minutes));
+    scene::departureMinutes(frame, minutes,
+                            departureColorForMinutes(minutes, state_.walk_time_minutes, state_.brightness));
 }

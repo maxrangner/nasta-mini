@@ -117,6 +117,38 @@ static std::vector<uint32_t> readV11Frames() {
     return frames;
 }
 
+static uint32_t frameCrc(const Frame& frame) {
+    return crc32(0, reinterpret_cast<const uint8_t*>(&frame), sizeof(frame));
+}
+
+// Is this the frame v1.1 showed? At High it must be the very same. At Low two
+// things were changed on purpose, and the frame must be v1.1's but for those:
+// - the level is LED value 2 where it was 1, so halving every value gives
+//   v1.1's frame;
+// - a departure number has its own Low colours where v1.1 drew the High ones.
+// (The setup pattern has its own values at both settings and is the same.)
+static bool sameAsV11(const Frame& frame, bool low, uint32_t v11_crc) {
+    if (frameCrc(frame) == v11_crc) return true;
+    if (!low) return false;
+
+    Frame halved = frame;
+    for (Rgb& led : halved.px) {
+        led = { static_cast<uint8_t>(led.r / 2), static_cast<uint8_t>(led.g / 2), static_cast<uint8_t>(led.b / 2) };
+    }
+    if (frameCrc(halved) == v11_crc) return true;
+
+    static const Rgb kLow[6] = { {2, 0, 0}, {2, 1, 0}, {2, 2, 0}, {1, 2, 0}, {0, 2, 0}, {2, 2, 2} };
+    static const Rgb kHigh[6] = { {5, 0, 0}, {5, 1, 0}, {4, 2, 0}, {1, 5, 0}, {0, 5, 0}, {5, 5, 5} };
+    for (uint8_t color = 0; color < 6; color++) {
+        Frame number = frame;
+        for (Rgb& led : number.px) {
+            if (led == kLow[color]) led = kHigh[color];
+        }
+        if (frameCrc(number) == v11_crc) return true;
+    }
+    return false;
+}
+
 // Runs the scripted screens and compares every frame with the recorded one.
 // updates_per_frame > 1 updates the display more often than v1.1 did; what it
 // shows at each moment must stay the same.
@@ -133,12 +165,18 @@ struct CompareRunner : ScenarioRunner {
         scenario = name;
         scenario_frame = 0;
         direction_change_until_ms = 0;
+        low = false;
     }
     // Changed on purpose since v1.1, so not compared: a direction change
     // (then the arrow for 0.5 s, now a slide in and out).
     uint32_t direction_change_until_ms = 0;
 
-    void setState(const DisplayState& state) override { display->setState(state); }
+    bool low = false;
+
+    void setState(const DisplayState& state) override {
+        display->setState(state);
+        low = state.brightness == DisplayBrightness::LOW;
+    }
     void play(DisplayAnimation animation) override {
         display->playAnimation(animation);
         bool direction_change = animation == DisplayAnimation::DIRECTION_LEFT ||
@@ -150,12 +188,11 @@ struct CompareRunner : ScenarioRunner {
             TEST_ASSERT_TRUE_MESSAGE(next < expected.size(), "more frames than were recorded");
             for (uint32_t update = 0; update < updates_per_frame; update++) {
                 display->update(now_ms + update * (100 / updates_per_frame));
-                uint32_t crc = crc32(0, reinterpret_cast<const uint8_t*>(&shown), sizeof(shown));
                 if (now_ms < direction_change_until_ms) {
                     continue;
                 }
                 compared++;
-                if (crc != expected[next]) {
+                if (!sameAsV11(shown, low, expected[next])) {
                     char message[160];
                     snprintf(message, sizeof(message),
                              "\"%s\", frame %lu (recorded frame %lu), update %lu: not the frame v1.1 showed",
@@ -508,7 +545,7 @@ void test_display_ripple_shows_on_every_layer_and_at_low_brightness(void)
     display->setState(low);
     display->playRipple();
     runMs(100);
-    TEST_ASSERT_TRUE(shown.px[27] == (Rgb { 1, 1, 1 }));
+    TEST_ASSERT_TRUE(shown.px[27] == (Rgb { 2, 2, 2 }));
 }
 
 // A second press while the rings still go starts them again from the centre.
@@ -566,11 +603,52 @@ void test_display_shows_30_plus_above_30_minutes(void)
     ASSERT_GRAPHIC(kThirtyPlus, 5, 5, 5);
 }
 
-// As in v1.1: the numbers keep their colours at Low, only the rest dims.
-void test_display_keeps_the_number_colours_at_low_brightness(void)
+// At Low the numbers dim with everything else, and keep six colours.
+void test_display_colours_by_minutes_to_spare_at_low_brightness(void)
 {
-    showState(scenarioDeparture("6 min", 4, DisplayBrightness::LOW));
-    ASSERT_GRAPHIC(kNumbers[6], 4, 2, 0);
+    struct { const char* text; uint8_t minutes; Rgb color; } rows[] = {
+        { "Nu", 0, { 2, 0, 0 } },
+        { "4 min", 4, { 2, 0, 0 } },
+        { "5 min", 5, { 2, 1, 0 } },
+        { "6 min", 6, { 2, 2, 0 } },
+        { "7 min", 7, { 1, 2, 0 } },
+        { "8 min", 8, { 0, 2, 0 } },
+        { "9 min", 9, { 2, 2, 2 } },
+        { "20 min", 20, { 2, 2, 2 } },
+    };
+    for (const auto& row : rows) {
+        showState(scenarioDeparture(row.text, 4, DisplayBrightness::LOW));
+        assertGraphicAt(kNumbers[row.minutes], row.color, __LINE__);
+    }
+
+    // Six different colours, none brighter than 2.
+    for (uint8_t a = 1; a <= 6; a++) {
+        for (uint8_t b = a + 1; b <= 6; b++) {
+            TEST_ASSERT_TRUE(rows[a].color != rows[b].color);
+        }
+    }
+}
+
+// Everything else at Low: LED value 2.
+void test_display_low_brightness_is_led_value_2(void)
+{
+    DisplayState state = scenarioState(SystemState::CONNECTED);
+    state.brightness = DisplayBrightness::LOW;
+    showState(state);
+    ASSERT_GRAPHIC(kOk, 0, 2, 0);
+
+    state = scenarioProblem(ProblemSymbol::CROSS, ProblemWord::SL, 23);
+    state.brightness = DisplayBrightness::LOW;
+    showState(state);
+    ASSERT_GRAPHIC(kCross, 2, 0, 0);
+
+    showState(scenarioDeparture("", 0, DisplayBrightness::LOW));
+    ASSERT_GRAPHIC(kQuestion, 2, 2, 0);
+
+    state = scenarioState(SystemState::NO_DEPARTURES);
+    state.brightness = DisplayBrightness::LOW;
+    showState(state);
+    ASSERT_GRAPHIC(kSleep1, 0, 0, 2);
 }
 
 // The clock time moves past, one column every third of a second.

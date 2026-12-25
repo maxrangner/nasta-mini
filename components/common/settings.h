@@ -14,7 +14,7 @@ enum class DisplayBrightness : uint8_t {
 };
 
 static constexpr DisplayBrightness kDefaultDisplayBrightness = DisplayBrightness::HIGH;
-static constexpr uint8_t kDisplayBrightnessLowValue = 1;
+static constexpr uint8_t kDisplayBrightnessLowValue = 2;
 static constexpr uint8_t kDisplayBrightnessHighValue = 5;
 
 struct WifiSettings {

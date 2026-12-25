@@ -14,6 +14,9 @@
 // edited. Where a screen was changed on purpose after v1.1, the comparison in
 // display_unit_test.cpp leaves those frames out, and they have their own tests:
 // - the direction change (v1.1: the arrow for 0.5 s; now a slide in and out).
+// - Low brightness (v1.1: LED value 1, and the departure numbers in the High
+//   colours; now LED value 2 for everything). Those frames are compared with
+//   the change taken back, see sameAsV11() in the test.
 struct ScenarioRunner {
     virtual ~ScenarioRunner() = default;
     // A new display, time starting at zero.
