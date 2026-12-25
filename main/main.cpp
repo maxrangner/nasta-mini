@@ -14,6 +14,11 @@ const char* TAG = "main";
 extern "C" void app_main(void)
 {
     ESP_LOGI(TAG, "Nästa Mini - Booting firmware version %s", firmwareVersion());
+
+    // First of all: the LEDs keep their last colours through a restart.
+    static Display display;
+    display.init();
+
     systemInit();
 
     static Queues queues = {
@@ -23,11 +28,9 @@ extern "C" void app_main(void)
         .mode_request_box = xQueueCreate(1, sizeof(ModeRequest)),
     };
 
-    static Display display;
     static SystemManager system_manager(&queues, &display);
     static NetworkManager network_manager(&queues);
-    
-    display.init();
+
     network_manager.init();
     system_manager.init();
 }
