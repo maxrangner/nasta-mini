@@ -174,6 +174,9 @@ void NetworkManager::startNormal(const DeviceSettings& settings) {
     fetch_now_ = false;
     api_failures_ = 0;
     stop_rejections_ = 0;
+    normal_since_ = xTaskGetTickCount();
+    problem_shown_ = false;
+    rejoin_timer_.reached();
 
     // "Ever connected" is a hash of the Wi-Fi settings. No value at all is an
     // upgraded box that worked before, which counts as connected (no false `!`).
@@ -224,7 +227,28 @@ void NetworkManager::stopNormal() {
 
 void NetworkManager::tickNormal(TickType_t now) {
     processConnection(now);
+    rejoinIfUnreached(now);
     fetchDepartures(now);
+}
+
+// Wi-Fi looks fine but SL has not answered for minutes: leave the router and
+// join again. That also picks the strongest access point anew.
+void NetworkManager::rejoinIfUnreached(TickType_t now) {
+    if (!connection_.linkUp() || !rejoin_timer_.due(nowMs(now))) {
+        return;
+    }
+    eventlog::WifiRejoinPayload payload {};
+    payload.unreached_s = rejoin_timer_.unreachedMs(nowMs(now)) / 1000;
+    ESP_LOGI(TAG, "SL not reached for %lu s, joining Wi-Fi again", static_cast<unsigned long>(payload.unreached_s));
+    eventLogRecordPayload(eventlog::RecordType::WIFI_REJOIN, payload);
+
+    // A link that went away by itself starts the count again; this one doesn't.
+    policy::RejoinTimer timer = rejoin_timer_;
+    http_.close();
+    runWifiAction(connection_.rejoin(nowMs(now)), now);
+    publishConnection(now);
+    rejoin_timer_ = timer;
+    rejoin_timer_.rejoined(nowMs(now));
 }
 
 // Carries out what the connection machine asks for. A synchronous error is
@@ -278,6 +302,7 @@ void NetworkManager::publishConnection(TickType_t now) {
             setProblem(0);
         }
         fetch_now_ = true;
+        failing_since_ = now;       // a new link: failures before it don't slow down the tries
         setLinkUp(true);
         sendNetworkState();
         connection_.takeChanged();
@@ -297,6 +322,9 @@ void NetworkManager::publishConnection(TickType_t now) {
         uint8_t code = connection_.problemCode(nowMs(now));
         if (code != 0) {
             setProblem(code);
+        }
+        if (network_state_.link_up) {
+            rejoin_timer_.reached();    // the link itself was lost: a new one is on its way
         }
         setLinkUp(false);
     }
@@ -408,6 +436,13 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         }
         api_failures_ = 0;
         stop_rejections_ = 0;
+        rejoin_timer_.reached();
+        // The same limit as the display's: after it a problem shows until
+        // enough good fetches have come in a row.
+        TickType_t fresh_since = network_state_.has_fetched ? network_state_.last_fetch_ok_tick : normal_since_;
+        if (elapsedMs(xTaskGetTickCount(), fresh_since) >= kFreshDataMs) {
+            problem_shown_ = true;
+        }
         network_state_.departures = latest_departures;
         network_state_.has_fetched = true;
         network_state_.last_fetch_ok_tick = reply_tick_;
@@ -415,6 +450,12 @@ void NetworkManager::fetchDepartures(TickType_t now) {
         network_state_.empty_replies = 0;
         if (network_state_.consecutive_ok < 0xFF) {
             network_state_.consecutive_ok++;
+        }
+        if (network_state_.consecutive_ok >= kRecoveryFetches) {
+            problem_shown_ = false;
+        }
+        else if (problem_shown_) {
+            next_fetch_ = xTaskGetTickCount() + pdMS_TO_TICKS(kConfirmMs_);
         }
         if (policy::areaForCode(network_state_.problem_code) != policy::ProblemArea::WIFI) {
             setProblem(0);
@@ -434,11 +475,20 @@ void NetworkManager::fetchDepartures(TickType_t now) {
     if (api_failures_ < 0xFF) {
         api_failures_++;
     }
+    TickType_t failed_at = xTaskGetTickCount();
     if (api_failures_ == 1) {
         fail_run_recorded_ = false;
+        failing_since_ = failed_at;
     }
-    // The next try comes sooner than the normal pace at first, then slower.
-    next_fetch_ = xTaskGetTickCount() + pdMS_TO_TICKS(policy::fetchRetryDelayMs(api_failures_));
+    // The next try comes sooner than the normal pace at first, later slower.
+    next_fetch_ = failed_at + pdMS_TO_TICKS(
+        policy::fetchRetryDelayMs(api_failures_, elapsedMs(failed_at, failing_since_)));
+    if (last_fetch_fail_.http_status != 0) {
+        rejoin_timer_.reached();
+    }
+    else {
+        rejoin_timer_.notReached(nowMs(failed_at));
+    }
     network_state_.consecutive_ok = 0;
     last_fetch_fail_.failures = api_failures_;
     last_fetch_fail_.free_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -454,7 +504,8 @@ void NetworkManager::fetchDepartures(TickType_t now) {
 
     auto error = static_cast<eventlog::FetchError>(last_fetch_fail_.error);
     bool dns_failed = last_fetch_fail_.esp_err == ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME;
-    uint8_t code = policy::fetchProblemCode(error, last_fetch_fail_.http_status, dns_failed);
+    bool timed_out = last_fetch_fail_.esp_err == ESP_ERR_HTTP_EAGAIN;
+    uint8_t code = policy::fetchProblemCode(error, last_fetch_fail_.http_status, dns_failed, timed_out);
 
     if (error == eventlog::FetchError::HTTP_STATUS &&
         policy::isStopRejectedStatus(last_fetch_fail_.http_status)) {
@@ -589,8 +640,9 @@ void NetworkManager::recordNewConnection() {
         return;
     }
     TickType_t now = xTaskGetTickCount();
-    ESP_LOGI(TAG, "New connection to SL (cause %d; old one: %lu requests, opened %lu s ago)",
-             static_cast<int>(http_.openCause()), static_cast<unsigned long>(http_.previousRequests()),
+    ESP_LOGI(TAG, "New connection to SL in %lu ms (cause %d; old one: %lu requests, opened %lu s ago)",
+             static_cast<unsigned long>(http_.connectMs()), static_cast<int>(http_.openCause()),
+             static_cast<unsigned long>(http_.previousRequests()),
              static_cast<unsigned long>(http_.previousLifetimeS()));
 
     if (connection_recorded_ && http_.openCause() == last_connection_cause_ &&
@@ -603,6 +655,8 @@ void NetworkManager::recordNewConnection() {
 
     eventlog::SlConnectionPayload payload {};
     payload.cause = static_cast<uint8_t>(http_.openCause());
+    uint32_t connect_tenths = (http_.connectMs() + 50) / 100;
+    payload.connect_tenths = static_cast<uint8_t>(connect_tenths > 0xFF ? 0xFF : connect_tenths);
     payload.unrecorded = connections_unrecorded_;
     payload.previous_requests = http_.previousRequests();
     payload.previous_lifetime_s = http_.previousLifetimeS();

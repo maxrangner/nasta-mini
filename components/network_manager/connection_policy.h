@@ -18,19 +18,45 @@ uint32_t retryDelayMs(uint32_t failures);
 static constexpr uint32_t kSettingsProblemAttempts = 3;
 static constexpr uint32_t kSettingsProblemMs = 60 * 1000;
 
-// After a failed SL fetch: try again after 5 s, then 10, 20, 40, then every
-// 60 s until one works. failures = failed fetches in a row, counting the one
-// that just failed. SL refuses some fetches (HTTP 429) even at a slow pace,
-// so the first retry is quick; asking faster when it keeps failing only
-// makes it worse.
-uint32_t fetchRetryDelayMs(uint32_t failures);
+// After a failed SL fetch: try again after 5 s, then 10 s, then every 15 s;
+// once it has gone on for 5 minutes, every 60 s until one works.
+// failures = failed fetches in a row, counting the one that just failed.
+// failing_ms = how long they have gone on, or since Wi-Fi last came up.
+// The display shows a problem after a minute without a good reply, so the
+// tries stay close together while a problem is new.
+static constexpr uint32_t kFastRetryMs = 5 * 60 * 1000;
+uint32_t fetchRetryDelayMs(uint32_t failures, uint32_t failing_ms);
+
+// When to leave Wi-Fi and join it again because SL can't be reached although
+// Wi-Fi looks fine: after 5 minutes, then every 10 minutes while it lasts.
+// Any answer from SL, a refusal too, shows that the connection works.
+class RejoinTimer {
+public:
+    static constexpr uint32_t kFirstMs = 5 * 60 * 1000;
+    static constexpr uint32_t kAgainMs = 10 * 60 * 1000;
+
+    void reached() { unreached_ = false; }
+    void notReached(uint32_t now_ms);
+    bool due(uint32_t now_ms) const;
+    // The rejoin was done: the same outage goes on.
+    void rejoined(uint32_t now_ms);
+    uint32_t unreachedMs(uint32_t now_ms) const { return unreached_ ? now_ms - since_ : 0; }
+
+private:
+    bool unreached_ = false;
+    uint32_t since_ = 0;
+    uint32_t wait_from_ = 0;
+    uint32_t wait_ms_ = kFirstMs;
+};
 
 // Classifies a Wi-Fi failure. ever_connected: these exact settings have
 // connected before (an upgraded box without the flag counts as yes).
 uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, uint32_t down_ms);
 
 // Classifies an SL fetch failure. dns_failed: the host name didn't resolve.
-uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed);
+// timed_out: nothing came in time (only looked at for HEADERS, which can also
+// fail in other ways).
+uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed, bool timed_out);
 
 // A run of SL failures is one record in the event log: a new record only for
 // the first failure, or when the error, HTTP status, esp_err or "got a body

@@ -423,6 +423,12 @@ void test_describeRecord_new_sl_connection(void)
     describeRecord(record, text, sizeof(text));
     TEST_ASSERT_EQUAL_STRING("new connection to SL: the first one, free RAM 190000", text);
 
+    payload.connect_tenths = 64;
+    makeRecord(&record, RecordType::SL_CONNECTION, &payload, sizeof(payload));
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("new connection to SL: the first one, took 6.4 s, free RAM 190000", text);
+    payload.connect_tenths = 0;
+
     // Many in a row share one record.
     payload.cause = 1;
     payload.unrecorded = 12;
@@ -434,6 +440,18 @@ void test_describeRecord_new_sl_connection(void)
     char tiny[24];
     describeRecord(record, tiny, sizeof(tiny));
     TEST_ASSERT_TRUE(strlen(tiny) < sizeof(tiny));
+}
+
+void test_describeRecord_wifi_rejoin(void)
+{
+    WifiRejoinPayload payload { 312 };
+    Record record {};
+    makeRecord(&record, RecordType::WIFI_REJOIN, &payload, sizeof(payload));
+    TEST_ASSERT_EQUAL_STRING("wifi-rejoin", recordTypeName(RecordType::WIFI_REJOIN));
+
+    char text[160];
+    describeRecord(record, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("joining Wi-Fi again: SL not reached for 312 s", text);
 }
 
 void test_describeRecord_night_mode(void)

@@ -47,9 +47,12 @@ public:
     OpenCause openCause() const { return open_cause_; }
     uint32_t previousRequests() const { return previous_requests_; }
     uint32_t previousLifetimeS() const { return previous_lifetime_s_; }
+    // How long opening it took: name lookup, TCP and TLS.
+    uint32_t connectMs() const { return connect_ms_; }
 
 private:
     static esp_err_t onEvent(esp_http_client_event_t* event);
+    static esp_err_t attachCertificates(void* config);
     bool fail(eventlog::FetchError error, int http_status, esp_err_t err);
     bool sendAndReadHeaders(bool* connect_failed);
 
@@ -58,6 +61,8 @@ private:
     bool last_failed_ = false;
     uint32_t requests_ = 0;             // requests on the open connection
     int64_t connected_at_us_ = 0;
+    int64_t connect_started_us_ = 0;
+    uint32_t connect_ms_ = 0;
 
     // The current request.
     eventlog::FetchError error_ = eventlog::FetchError::NONE;

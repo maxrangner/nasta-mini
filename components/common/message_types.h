@@ -98,6 +98,12 @@ static constexpr size_t kSetupCodeLength = 8;
 // Wrong setup codes before the setup network closes (one count per button press).
 static constexpr uint8_t kMaxWrongSetupCodes = 3;
 
+// The countdown shows only while the last good reply is this fresh; after
+// that the display shows a problem.
+static constexpr uint32_t kFreshDataMs = 60 * 1000;
+// Good fetches in a row before the display leaves a problem.
+static constexpr uint8_t kRecoveryFetches = 2;
+
 // The network side's state. It sits in a one-slot mailbox (xQueueOverwrite):
 // SystemManager always finds the latest one, and it can never be full.
 struct NetworkState {

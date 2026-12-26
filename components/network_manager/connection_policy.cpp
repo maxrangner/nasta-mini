@@ -18,21 +18,40 @@ uint32_t retryDelayMs(uint32_t failures) {
     }
 }
 
-uint32_t fetchRetryDelayMs(uint32_t failures) {
+uint32_t fetchRetryDelayMs(uint32_t failures, uint32_t failing_ms) {
+    if (failures == 0) {
+        return 0;
+    }
+    if (failing_ms >= kFastRetryMs) {
+        return 60 * 1000;
+    }
     switch (failures) {
-        case 0:
-            return 0;
         case 1:
             return 5 * 1000;
         case 2:
             return 10 * 1000;
-        case 3:
-            return 20 * 1000;
-        case 4:
-            return 40 * 1000;
         default:
-            return 60 * 1000;
+            return 15 * 1000;
     }
+}
+
+void RejoinTimer::notReached(uint32_t now_ms) {
+    if (unreached_) {
+        return;
+    }
+    unreached_ = true;
+    since_ = now_ms;
+    wait_from_ = now_ms;
+    wait_ms_ = kFirstMs;
+}
+
+bool RejoinTimer::due(uint32_t now_ms) const {
+    return unreached_ && now_ms - wait_from_ >= wait_ms_;
+}
+
+void RejoinTimer::rejoined(uint32_t now_ms) {
+    wait_from_ = now_ms;
+    wait_ms_ = kAgainMs;
 }
 
 // Wi-Fi disconnect reasons, from wifi_err_reason_t (esp_wifi_types_generic.h,
@@ -99,7 +118,7 @@ uint8_t wifiProblemCode(uint8_t reason, bool ever_connected, uint32_t failures, 
     return kCodeWifiFailed;
 }
 
-uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed) {
+uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_failed, bool timed_out) {
     using eventlog::FetchError;
 
     switch (error) {
@@ -116,6 +135,7 @@ uint8_t fetchProblemCode(eventlog::FetchError error, int http_status, bool dns_f
         case FetchError::TOO_LARGE:
             return kCodeSlTooLarge;
         case FetchError::HEADERS:
+            return timed_out ? kCodeTimeout : kCodeSlBadData;
         case FetchError::INCOMPLETE:
         case FetchError::EMPTY:
         case FetchError::BAD_JSON:

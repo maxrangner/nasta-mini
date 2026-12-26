@@ -35,6 +35,7 @@ enum class RecordType : uint8_t {
     COUNTDOWN_DIFF = 25,      // the device's number and SL's text were 2 minutes or more apart
     COUNTDOWN_TALLY = 26,     // once an hour: how the device's numbers compared with SL's texts
     NIGHT_MODE = 27,          // the display went to its night look, or back
+    WIFI_REJOIN = 28,         // Wi-Fi left and joined again because SL couldn't be reached
 };
 
 static constexpr uint8_t kRecordMarker = 0xA5;
@@ -127,7 +128,7 @@ struct FetchRefusedPayload {
 // A new connection to SL was opened (it is kept open between fetches).
 struct SlConnectionPayload {
     uint8_t cause;            // 0 first, 1 after a failed fetch, 2 SL had closed the old one, 3 other
-    uint8_t reserved;
+    uint8_t connect_tenths;   // tenths of a second it took to open (0 in older logs)
     uint16_t unrecorded;      // new connections since the last record that got no record of their own
     uint32_t previous_requests;   // requests the connection before this one served
     uint32_t previous_lifetime_s; // and how long it lasted
@@ -152,6 +153,10 @@ struct CountdownTallyPayload {
     uint16_t device_lower;    // the device showed one minute less than SL
     uint16_t device_higher;   // one minute more
     uint16_t far_apart;       // two minutes or more
+};
+
+struct WifiRejoinPayload {
+    uint32_t unreached_s;     // how long SL had not been reached
 };
 
 struct NightModePayload {

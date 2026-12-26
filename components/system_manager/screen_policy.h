@@ -7,10 +7,9 @@
 // (ERROR_DISPLAY.md). Pure logic so it can be host-tested.
 namespace screen {
 
-static constexpr uint32_t kFreshDataMs = 60 * 1000;          // the countdown shows only while the last reply is this fresh
+// kFreshDataMs and kRecoveryFetches are in message_types.h: the network side needs them too.
 static constexpr uint32_t kDownMs = 10 * 60 * 1000;          // `?` becomes `x` after this
 static constexpr uint32_t kRecoveredMs = 1000;               // green check
-static constexpr uint8_t kRecoveryFetches = 2;               // good fetches in a row before leaving a problem
 static constexpr uint32_t kRepeatedCrashShowMs = 60 * 60 * 1000;  // `!` 53 clears after this much uptime
 
 struct Inputs {

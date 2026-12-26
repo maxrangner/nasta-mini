@@ -32,31 +32,65 @@ void test_settings_that_connected_before_never_show_setup_needed(void)
     TEST_ASSERT_EQUAL_UINT8(kCodeSignalLost, wifiProblemCode(200, true, 1, 0));
 }
 
-void test_fetch_retry_waits_5_10_20_40_then_60_s(void)
+void test_fetch_retry_waits_5_10_then_15_s_and_60_s_after_5_minutes(void)
 {
-    TEST_ASSERT_EQUAL_UINT32(0, fetchRetryDelayMs(0));
-    TEST_ASSERT_EQUAL_UINT32(5000, fetchRetryDelayMs(1));
-    TEST_ASSERT_EQUAL_UINT32(10000, fetchRetryDelayMs(2));
-    TEST_ASSERT_EQUAL_UINT32(20000, fetchRetryDelayMs(3));
-    TEST_ASSERT_EQUAL_UINT32(40000, fetchRetryDelayMs(4));
-    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(5));
-    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(6));
-    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(0xFFFFFFFFu));
+    TEST_ASSERT_EQUAL_UINT32(0, fetchRetryDelayMs(0, 0));
+    TEST_ASSERT_EQUAL_UINT32(5000, fetchRetryDelayMs(1, 0));
+    TEST_ASSERT_EQUAL_UINT32(10000, fetchRetryDelayMs(2, 5000));
+    TEST_ASSERT_EQUAL_UINT32(15000, fetchRetryDelayMs(3, 15000));
+    TEST_ASSERT_EQUAL_UINT32(15000, fetchRetryDelayMs(4, 30000));
+    TEST_ASSERT_EQUAL_UINT32(15000, fetchRetryDelayMs(20, kFastRetryMs - 1));
+    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(20, kFastRetryMs));
+    TEST_ASSERT_EQUAL_UINT32(60000, fetchRetryDelayMs(0xFFFFFFFFu, 0xFFFFFFFFu));
+}
+
+void test_rejoin_after_5_minutes_without_sl_then_every_10(void)
+{
+    const uint32_t start = 0xFFFFFF00u;     // the clock wraps during the outage
+    RejoinTimer timer;
+    TEST_ASSERT_FALSE(timer.due(start));
+
+    timer.notReached(start);
+    timer.notReached(start + 60000);        // later failures don't move the start
+    TEST_ASSERT_FALSE(timer.due(start + RejoinTimer::kFirstMs - 1));
+    TEST_ASSERT_TRUE(timer.due(start + RejoinTimer::kFirstMs));
+    TEST_ASSERT_EQUAL_UINT32(300000, timer.unreachedMs(start + 300000));
+
+    timer.rejoined(start + 300000);
+    timer.notReached(start + 310000);
+    TEST_ASSERT_FALSE(timer.due(start + 300000 + RejoinTimer::kAgainMs - 1));
+    TEST_ASSERT_TRUE(timer.due(start + 300000 + RejoinTimer::kAgainMs));
+    TEST_ASSERT_EQUAL_UINT32(900000, timer.unreachedMs(start + 900000));
+}
+
+void test_rejoin_starts_over_when_sl_answers(void)
+{
+    RejoinTimer timer;
+    timer.notReached(1000);
+    timer.rejoined(301000);
+    timer.reached();
+    TEST_ASSERT_FALSE(timer.due(5000000));
+
+    timer.notReached(5000000);
+    TEST_ASSERT_FALSE(timer.due(5000000 + RejoinTimer::kFirstMs - 1));
+    TEST_ASSERT_TRUE(timer.due(5000000 + RejoinTimer::kFirstMs));
 }
 
 void test_fetch_problem_codes(void)
 {
     using eventlog::FetchError;
-    TEST_ASSERT_EQUAL_UINT8(kCodeDnsFailed, fetchProblemCode(FetchError::CONNECT, 0, true));
-    TEST_ASSERT_EQUAL_UINT8(kCodeCantConnect, fetchProblemCode(FetchError::CONNECT, 0, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeTimeout, fetchProblemCode(FetchError::TIMEOUT, 200, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooManyRequests, fetchProblemCode(FetchError::HTTP_STATUS, 429, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlServerError, fetchProblemCode(FetchError::HTTP_STATUS, 503, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_JSON, 200, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_GZIP, 200, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::EMPTY_LIST, 200, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooLarge, fetchProblemCode(FetchError::TOO_LARGE, 200, false));
-    TEST_ASSERT_EQUAL_UINT8(kCodeOutOfMemory, fetchProblemCode(FetchError::NO_BUFFER, 0, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeDnsFailed, fetchProblemCode(FetchError::CONNECT, 0, true, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeCantConnect, fetchProblemCode(FetchError::CONNECT, 0, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeTimeout, fetchProblemCode(FetchError::TIMEOUT, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeTimeout, fetchProblemCode(FetchError::HEADERS, 0, false, true));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::HEADERS, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooManyRequests, fetchProblemCode(FetchError::HTTP_STATUS, 429, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlServerError, fetchProblemCode(FetchError::HTTP_STATUS, 503, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_JSON, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::BAD_GZIP, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlBadData, fetchProblemCode(FetchError::EMPTY_LIST, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeSlTooLarge, fetchProblemCode(FetchError::TOO_LARGE, 200, false, false));
+    TEST_ASSERT_EQUAL_UINT8(kCodeOutOfMemory, fetchProblemCode(FetchError::NO_BUFFER, 0, false, false));
     TEST_ASSERT_TRUE(isStopRejectedStatus(404));
     TEST_ASSERT_TRUE(isStopRejectedStatus(400));
     TEST_ASSERT_FALSE(isStopRejectedStatus(429));

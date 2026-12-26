@@ -8,6 +8,7 @@
 #include "settings.h"
 #include "log_record.h"
 #include "connection_machine.h"
+#include "connection_policy.h"
 #include "setup_jobs.h"
 #include "stop_list.h"
 #include "departure_parser.h"
@@ -29,6 +30,7 @@ class NetworkManager {
     static constexpr uint32_t kUpdateInterval_ = 1000;
     static constexpr uint32_t kSetupPortalPollInterval_ = 100;
     static constexpr uint32_t kApiTiming_ = 20000;
+    static constexpr uint32_t kConfirmMs_ = 5000;             // to the next fetch while the display waits for a second good one
     static constexpr uint32_t kWifiInitRetryMs_ = 5000;
     static constexpr uint32_t kMaxBodySize_ = 1024 * 1024;    // guard against a reply that never ends
     static constexpr uint32_t kFetchDeadlineMs_ = 15 * 1000;  // for one whole reply
@@ -77,6 +79,10 @@ class NetworkManager {
     bool fetch_now_ = false;
     TickType_t next_fetch_ = 0;
     uint8_t api_failures_ = 0;
+    TickType_t failing_since_ = 0;      // the first of those failures, or when Wi-Fi came up after it
+    TickType_t normal_since_ = 0;
+    bool problem_shown_ = false;        // the data got too old: the display waits for kRecoveryFetches good fetches
+    policy::RejoinTimer rejoin_timer_ {};
     TickType_t reply_tick_ = 0;         // when the last reply's headers arrived
     uint32_t reply_time_s_ = 0;         // SL's clock then (Unix seconds, UTC)
     uint8_t stop_rejections_ = 0;
@@ -146,6 +152,7 @@ class NetworkManager {
     void runWifiAction(policy::WifiAction action, TickType_t now);
     void publishConnection(TickType_t now);
     void processConnection(TickType_t now);
+    void rejoinIfUnreached(TickType_t now);
     void fetchDepartures(TickType_t now);
     void recordHealth(TickType_t now);
 public:

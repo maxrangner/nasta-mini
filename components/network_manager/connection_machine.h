@@ -41,6 +41,9 @@ public:
     // New settings: a full start. ever_connected: these settings worked before.
     // drops: the count right now, so older ones aren't taken for this attempt's.
     WifiAction start(uint32_t now_ms, bool ever_connected, uint32_t drops);
+    // Leave the router and join again, although the link looks up (SL can't be
+    // reached). Not a failure: no problem code comes from it.
+    WifiAction rejoin(uint32_t now_ms);
     // The last action's call returned an error.
     void onActionFailed(WifiAction action, uint32_t now_ms);
     // Every loop.

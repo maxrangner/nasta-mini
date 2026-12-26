@@ -286,3 +286,30 @@ void test_machine_a_drop_while_waiting_only_updates_the_reason(void) {
     TEST_ASSERT_EQUAL_UINT8(kReasonBeaconTimeout, machine.lastReason());
     TEST_ASSERT_EQUAL(WifiAction::CONNECT, machine.tick(7000, link(false, false)));
 }
+
+void test_machine_rejoin_restarts_without_a_problem(void) {
+    ConnectionMachine machine = connectedMachine();
+    TEST_ASSERT_EQUAL(WifiAction::RESTART, machine.rejoin(400000));
+    TEST_ASSERT_FALSE(machine.linkUp());
+    TEST_ASSERT_TRUE(machine.takeChanged());
+    TEST_ASSERT_EQUAL_UINT8(0, machine.problemCode(400000));
+
+    TEST_ASSERT_EQUAL(WifiAction::NONE, machine.tick(401000, link(false, false)));
+    machine.tick(403000, link(kJoined, kHasIp));
+    TEST_ASSERT_TRUE(machine.linkUp());
+    TEST_ASSERT_TRUE(machine.takeLinkCameUp());
+}
+
+void test_machine_rejoin_that_fails_retries_as_usual(void) {
+    ConnectionMachine machine = connectedMachine();
+    machine.rejoin(400000);
+    drop(kReasonNoApFound);
+    TEST_ASSERT_EQUAL(WifiAction::CONNECT, machine.tick(402000, link(false, false)));
+    TEST_ASSERT_EQUAL_UINT8(kCodeRouterNotFound, machine.problemCode(402000));
+}
+
+void test_machine_rejoin_does_nothing_while_the_link_is_down(void) {
+    ConnectionMachine machine = startedMachine();
+    TEST_ASSERT_EQUAL(WifiAction::NONE, machine.rejoin(1000));
+    TEST_ASSERT_EQUAL(WifiAction::NONE, machine.tick(2000, link(false, false)));
+}

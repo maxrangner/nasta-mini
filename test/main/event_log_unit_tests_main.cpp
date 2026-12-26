@@ -17,6 +17,7 @@ void test_describeRecord_handles_long_crash_backtrace(void);
 void test_describeRecord_refused_fetch(void);
 void test_describeRecord_new_sl_connection(void);
 void test_describeRecord_gzip_off(void);
+void test_describeRecord_wifi_rejoin(void);
 void test_describeRecord_night_mode(void);
 void test_describeRecord_countdown_against_sl(void);
 void test_formatRecordLine_adds_boot_uptime_clock_and_repeats(void);
@@ -50,6 +51,7 @@ int main(void)
     RUN_TEST(test_describeRecord_refused_fetch);
     RUN_TEST(test_describeRecord_new_sl_connection);
     RUN_TEST(test_describeRecord_gzip_off);
+    RUN_TEST(test_describeRecord_wifi_rejoin);
     RUN_TEST(test_describeRecord_night_mode);
     RUN_TEST(test_describeRecord_countdown_against_sl);
     RUN_TEST(test_formatRecordLine_adds_boot_uptime_clock_and_repeats);

@@ -10,13 +10,24 @@
 #include "log_text.h"
 
 static const char* TAG = "http fetch";
-static constexpr int kTimeoutMs = 5000;         // per connect, write or read
+static constexpr int kTimeoutMs = 5000;         // per write or read
+// Opening a connection gets longer: over a weak signal a handshake can stall
+// for many seconds and still work. The limit is for each step (TCP, then each
+// wait in the TLS handshake), so two of them must fit in the task watchdog's
+// 30 s. lwIP sends its fourth try to connect after 10.5 s.
+static constexpr int kConnectTimeoutMs = 12000;
 static constexpr int64_t kMaxDrainBytes = 4096; // an error reply this small is read so the connection can stay
 static constexpr int64_t kMaxDrainUs = 2 * 1000 * 1000;
 
 // esp_http_client hands errors back as negative lengths.
 static esp_err_t errorFromLength(int64_t length) {
     return length == ESP_FAIL ? ESP_FAIL : static_cast<esp_err_t>(-length);
+}
+
+// Called when TCP is connected and TLS starts: progress for the task watchdog.
+esp_err_t HttpFetch::attachCertificates(void* config) {
+    esp_task_wdt_reset();
+    return esp_crt_bundle_attach(config);
 }
 
 // Headers of the reply. Every event is also progress for the task watchdog,
@@ -28,7 +39,9 @@ esp_err_t HttpFetch::onEvent(esp_http_client_event_t* event) {
     if (event->event_id == HTTP_EVENT_ON_CONNECTED) {
         self->opened_ = true;
         self->connected_at_us_ = esp_timer_get_time();
+        self->connect_ms_ = static_cast<uint32_t>((self->connected_at_us_ - self->connect_started_us_) / 1000);
         self->requests_ = 0;
+        esp_http_client_set_timeout_ms(event->client, kTimeoutMs);
         return ESP_OK;
     }
     if (event->event_id != HTTP_EVENT_ON_HEADER || event->header_key == nullptr || event->header_value == nullptr) {
@@ -79,6 +92,8 @@ bool HttpFetch::sendAndReadHeaders(bool* connect_failed) {
     date_s_ = 0;
     age_s_ = 0;
     esp_task_wdt_reset();   // a new connection can take many seconds (DNS, TCP, TLS)
+    connect_started_us_ = esp_timer_get_time();
+    esp_http_client_set_timeout_ms(client_, connected_ ? kTimeoutMs : kConnectTimeoutMs);
     esp_err_t err = esp_http_client_open(client_, 0);
     if (err != ESP_OK) {
         // The TLS layer's last error tells DNS, TCP and TLS failures apart.
@@ -116,7 +131,7 @@ bool HttpFetch::begin(const char* url, bool accept_gzip) {
         config.url = url;
         config.method = HTTP_METHOD_GET;
         config.timeout_ms = kTimeoutMs;
-        config.crt_bundle_attach = esp_crt_bundle_attach;
+        config.crt_bundle_attach = attachCertificates;
         config.event_handler = onEvent;
         config.user_data = this;
         config.keep_alive_enable = true;

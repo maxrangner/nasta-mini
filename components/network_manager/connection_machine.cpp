@@ -20,6 +20,20 @@ WifiAction ConnectionMachine::start(uint32_t now_ms, bool ever_connected, uint32
     return WifiAction::RESTART;
 }
 
+WifiAction ConnectionMachine::rejoin(uint32_t now_ms) {
+    if (state_ != State::UP) {
+        return WifiAction::NONE;
+    }
+    state_ = State::TRYING;
+    attempt_started_ = now_ms;
+    joined_ = false;
+    looks_down_ = false;
+    failures_ = 0;
+    down_since_ = now_ms;
+    changed_ = true;
+    return WifiAction::RESTART;
+}
+
 void ConnectionMachine::onActionFailed(WifiAction action, uint32_t now_ms) {
     if (action == WifiAction::DISCONNECT) {
         return;

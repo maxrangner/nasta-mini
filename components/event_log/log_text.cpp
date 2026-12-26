@@ -120,6 +120,7 @@ const char* recordTypeName(RecordType type) {
         case RecordType::COUNTDOWN_DIFF: return "countdown-diff";
         case RecordType::COUNTDOWN_TALLY: return "countdown-tally";
         case RecordType::NIGHT_MODE: return "night-mode";
+        case RecordType::WIFI_REJOIN: return "wifi-rejoin";
     }
     return "unknown";
 }
@@ -370,6 +371,10 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
             };
             if (readPayload(record, &p)) {
                 int written = snprintf(out, out_len, "new connection to SL: %s", p.cause < 4 ? kCauses[p.cause] : "other");
+                if (p.connect_tenths > 0 && written > 0 && static_cast<size_t>(written) < out_len) {
+                    written += snprintf(out + written, out_len - written, ", took %u.%u s",
+                                        p.connect_tenths / 10, p.connect_tenths % 10);
+                }
                 if (p.previous_requests > 0 && written > 0 && static_cast<size_t>(written) < out_len) {
                     written += snprintf(out + written, out_len - written, " (old one: %lu requests, opened %lu s ago)",
                                         static_cast<unsigned long>(p.previous_requests),
@@ -403,6 +408,14 @@ void describeRecord(const Record& record, char* out, size_t out_len) {
                          "countdown against SL, last hour: %u replies, %u compared, %u same, "
                          "%u one lower, %u one higher, %u two or more apart",
                          p.replies, p.compared, p.same, p.device_lower, p.device_higher, p.far_apart);
+            }
+            break;
+        }
+        case RecordType::WIFI_REJOIN: {
+            WifiRejoinPayload p {};
+            if (readPayload(record, &p)) {
+                snprintf(out, out_len, "joining Wi-Fi again: SL not reached for %lu s",
+                         static_cast<unsigned long>(p.unreached_s));
             }
             break;
         }
