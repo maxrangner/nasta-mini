@@ -209,9 +209,7 @@ esp_err_t WifiInterface::setStaConfig(const WifiSettings& settings) {
         return err;
     }
 
-    // No power save: a radio that naps between the router's beacons misses
-    // more when the signal is weak, and the device has mains power.
-    return esp_wifi_set_ps(WIFI_PS_NONE);
+    return esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
 }
 
 esp_err_t WifiInterface::setApConfig(const char* ssid, const char* password) {
